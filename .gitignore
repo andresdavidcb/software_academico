@@ -1,3 +1,6 @@
+# Credenciales locales
+.env
+
 # Entornos virtuales
 .venv/
 venv/
@@ -15,6 +18,9 @@ dist/
 .ruff_cache/
 .coverage
 htmlcov/
+
+# Archivos temporales de Excel/LibreOffice
+consolidados/.~lock.*
 
 # Editores / SO
 .idea/

@@ -1,0 +1,96 @@
+"""Interfaz gráfica para ejecutar el reporte de reprobados."""
+
+import threading
+import tkinter as tk
+from tkinter import messagebox
+
+from reportar_reprobados import ReportadorReprobados
+
+ANCHO = 640
+ALTO = 480
+TITULO = "Reporte de reprobados"
+MENSAJE_CONFIRMACION = (
+    "Está a punto de reprobar los estudiantes del año lectivo, una vez "
+    "presione Sí el proceso se hará efectivo y no se podrán deshacer "
+    "los cambios."
+)
+
+
+class InterfazReporte(tk.Tk):
+    """Ventana principal del reporte de reprobados."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.title(TITULO)
+        self.geometry(f"{ANCHO}x{ALTO}")
+        self.resizable(False, False)
+
+        contenedor = tk.Frame(self)
+        contenedor.pack(expand=True)
+
+        self.boton_reportar = tk.Button(
+            contenedor,
+            text="Reportar reprobados",
+            width=25,
+            command=self._confirmar_reporte,
+        )
+        self.boton_reportar.pack(pady=10)
+
+        self.boton_matriculas = tk.Button(
+            contenedor,
+            text="Matrículas masivas",
+            width=25,
+            command=self._matriculas_masivas,
+        )
+        self.boton_matriculas.pack(pady=10)
+
+    def _confirmar_reporte(self) -> None:
+        respuesta = messagebox.askyesno(
+            title="Confirmar reporte",
+            message=MENSAJE_CONFIRMACION,
+            icon=messagebox.WARNING,
+            default=messagebox.NO,
+        )
+        if not respuesta:
+            return
+
+        self.boton_reportar.config(state=tk.DISABLED)
+        self.boton_matriculas.config(state=tk.DISABLED)
+        threading.Thread(
+            target=self._ejecutar_reporte, daemon=True
+        ).start()
+
+    def _ejecutar_reporte(self) -> None:
+        try:
+            ReportadorReprobados().ejecutar(esperar_enter=False)
+        except (Exception, SystemExit) as error:
+            mensaje = str(error) or error.__class__.__name__
+            self.after(0, self._mostrar_error, mensaje)
+        else:
+            self.after(
+                0,
+                messagebox.showinfo,
+                "Proceso finalizado",
+                "El reporte de reprobados finalizó. "
+                "Revisa la consola para ver el detalle.",
+            )
+        finally:
+            self.after(0, self._reactivar_botones)
+
+    def _mostrar_error(self, mensaje: str) -> None:
+        messagebox.showerror("Error", mensaje)
+
+    def _reactivar_botones(self) -> None:
+        self.boton_reportar.config(state=tk.NORMAL)
+        self.boton_matriculas.config(state=tk.NORMAL)
+
+    def _matriculas_masivas(self) -> None:
+        """Acción pendiente de implementar."""
+
+
+def main() -> None:
+    InterfazReporte().mainloop()
+
+
+if __name__ == "__main__":
+    main()
