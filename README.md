@@ -44,6 +44,30 @@ El script lee `consolidados/Estudiantes_Consolidado_Final.xlsx`, toma las
 filas cuya columna **Situación Académica** sea `Reprobado` y usa el valor
 de la columna **Identificación** para buscarlas en el portal.
 
+## Arquitectura
+
+El código común a todos los procesos vive en el paquete `simat`:
+
+- `simat.sesion`: carga de credenciales, apertura de Chrome, login,
+  helpers de clic/escritura, esperas de carga y de DOM estable, y manejo
+  de alertas.
+- `simat.proceso.ProcesoSimat`: clase base con el ciclo de vida común
+  (`preparar` → credenciales → abrir navegador → login → `procesar` →
+  cerrar). Cada proceso solo implementa su trabajo específico.
+- `simat.texto.normalizar`: comparación de textos sin mayúsculas ni tildes.
+- `simat.consolidado` y `simat.reportes`: lectura del Excel y del CSV.
+
+Los procesos concretos heredan de `ProcesoSimat`:
+
+| Archivo | Clase | Estado |
+| --- | --- | --- |
+| `reportar_reprobados.py` | `ReportadorReprobados` | Completo |
+| `matriculas_masivas.py` | `MatriculadorMasivo` | Inicia sesión; flujo de matrícula pendiente |
+
+Para agregar un proceso nuevo basta con crear una subclase de
+`ProcesoSimat` e implementar `procesar(driver)` (y `preparar()` si hay que
+leer datos antes de abrir el navegador).
+
 ## Uso
 
 Desde la raíz del proyecto:
@@ -58,8 +82,10 @@ con `python interfaz.py`.
 ### Interfaz gráfica
 
 Ventana de 640x480 con los botones **Reportar reprobados** (pide
-confirmación antes de ejecutar el proceso) y **Matrículas masivas**
-(pendiente de implementar).
+confirmación antes de ejecutar el proceso) y **Matrículas masivas** (abre
+la sesión y ejecuta `MatriculadorMasivo`; el flujo de matrícula está
+pendiente de implementar). Ambos se ejecutan en segundo plano y bloquean
+los botones mientras trabajan.
 
 ### Ejecución por consola
 
@@ -70,6 +96,15 @@ python reportar_reprobados.py
 ```
 
 El navegador queda abierto hasta que presiones Enter en la consola.
+
+Para probar la sesión compartida y el esqueleto de matrículas masivas:
+
+```powershell
+python matriculas_masivas.py
+```
+
+`login_simat.py` se conserva solo por compatibilidad y ejecuta el mismo
+reporte de reprobados.
 
 ## Pruebas
 

@@ -7,11 +7,12 @@ se encarga de leerlo y de filtrar los estudiantes reprobados.
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 from openpyxl import load_workbook
+
+from simat.texto import normalizar
 
 RUTA_CONSOLIDADO = (
     Path("consolidados") / "Estudiantes_Consolidado_Final.xlsx"
@@ -34,18 +35,6 @@ class Estudiante:
     situacion: str
 
 
-def _normalizar(texto: object) -> str:
-    """Pasa el texto a minúsculas, sin tildes y con espacios simples."""
-    if texto is None:
-        return ""
-    limpio = " ".join(str(texto).split())
-    return "".join(
-        caracter
-        for caracter in unicodedata.normalize("NFD", limpio.lower())
-        if unicodedata.category(caracter) != "Mn"
-    )
-
-
 def _texto_documento(valor: object) -> str:
     """Convierte una celda de identificación en un documento sin decimales."""
     if valor is None:
@@ -58,7 +47,7 @@ def _texto_documento(valor: object) -> str:
 def _indice(
     encabezado: dict[str, int], nombre: str, obligatorio: bool
 ) -> int | None:
-    indice = encabezado.get(_normalizar(nombre))
+    indice = encabezado.get(normalizar(nombre))
     if indice is None and obligatorio:
         raise ValueError(
             "El consolidado no tiene la columna obligatoria "
@@ -94,7 +83,7 @@ def leer_estudiantes(
             return []
 
         encabezado = {
-            _normalizar(nombre): posicion
+            normalizar(nombre): posicion
             for posicion, nombre in enumerate(encabezado_fila)
         }
         indice_identificacion = _indice(
@@ -136,9 +125,9 @@ def leer_reprobados(
     ruta: str | Path = RUTA_CONSOLIDADO,
 ) -> list[Estudiante]:
     """Devuelve solo los estudiantes cuya situación es "Reprobado"."""
-    buscada = _normalizar(SITUACION_REPROBADO)
+    buscada = normalizar(SITUACION_REPROBADO)
     return [
         estudiante
         for estudiante in leer_estudiantes(ruta)
-        if _normalizar(estudiante.situacion) == buscada
+        if normalizar(estudiante.situacion) == buscada
     ]

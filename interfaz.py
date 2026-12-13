@@ -4,7 +4,9 @@ import threading
 import tkinter as tk
 from tkinter import messagebox
 
+from matriculas_masivas import MatriculadorMasivo
 from reportar_reprobados import ReportadorReprobados
+from simat.proceso import ProcesoSimat
 
 ANCHO = 640
 ALTO = 480
@@ -54,15 +56,36 @@ class InterfazReporte(tk.Tk):
         if not respuesta:
             return
 
+        self._iniciar_proceso(
+            ReportadorReprobados(),
+            "El reporte de reprobados finalizó. "
+            "Revisa la consola para ver el detalle.",
+        )
+
+    def _matriculas_masivas(self) -> None:
+        self._iniciar_proceso(
+            MatriculadorMasivo(),
+            "La automatización de matrículas masivas finalizó. "
+            "Revisa la consola para ver el detalle.",
+        )
+
+    def _iniciar_proceso(
+        self, proceso: ProcesoSimat, mensaje_final: str
+    ) -> None:
+        """Deshabilita la ventana y ejecuta el proceso en segundo plano."""
         self.boton_reportar.config(state=tk.DISABLED)
         self.boton_matriculas.config(state=tk.DISABLED)
         threading.Thread(
-            target=self._ejecutar_reporte, daemon=True
+            target=self._ejecutar_proceso,
+            args=(proceso, mensaje_final),
+            daemon=True,
         ).start()
 
-    def _ejecutar_reporte(self) -> None:
+    def _ejecutar_proceso(
+        self, proceso: ProcesoSimat, mensaje_final: str
+    ) -> None:
         try:
-            ReportadorReprobados().ejecutar(esperar_enter=False)
+            proceso.ejecutar(esperar_enter=False)
         except (Exception, SystemExit) as error:
             mensaje = str(error) or error.__class__.__name__
             self.after(0, self._mostrar_error, mensaje)
@@ -71,8 +94,7 @@ class InterfazReporte(tk.Tk):
                 0,
                 messagebox.showinfo,
                 "Proceso finalizado",
-                "El reporte de reprobados finalizó. "
-                "Revisa la consola para ver el detalle.",
+                mensaje_final,
             )
         finally:
             self.after(0, self._reactivar_botones)
@@ -83,9 +105,6 @@ class InterfazReporte(tk.Tk):
     def _reactivar_botones(self) -> None:
         self.boton_reportar.config(state=tk.NORMAL)
         self.boton_matriculas.config(state=tk.NORMAL)
-
-    def _matriculas_masivas(self) -> None:
-        """Acción pendiente de implementar."""
 
 
 def main() -> None:
