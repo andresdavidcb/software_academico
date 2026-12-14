@@ -42,6 +42,29 @@ SELECTOR_BOTON_ENTRAR = (
 SELECTOR_MENUS = (By.CSS_SELECTOR, "div.menuDropDown")
 SELECTOR_ENLACES = (By.CSS_SELECTOR, "a")
 
+# Búsqueda y selección de la institución en páginas con el finder de
+# instituciones (por ejemplo "Registrar Reprobados" y matrículas masivas).
+# Se normaliza la grafía porque el portal usa "Buscar Instituciones" en
+# unas páginas y "Buscar instituciones" en otras.
+SELECTOR_BUSCAR_INSTITUCIONES = (
+    By.XPATH,
+    "//input[contains(translate(@value, "
+    "'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), "
+    "'buscar institu')]",
+)
+# Enlace/casilla de selección de la institución en los resultados de búsqueda.
+# XPath concreto reportado para el portal; se mantiene el patrón genérico como
+# respaldo en la lógica de búsqueda.
+SELECTOR_SELECCIONAR_INSTITUCION = (
+    By.XPATH,
+    '//*[@id="mainDiv"]/table/tbody/tr[2]/td/form/table[3]/tbody/tr/td/table'
+    '/tbody/tr[4]/td/span/table/tbody/tr[2]/td[5]/a',
+)
+SELECTOR_CASILLAS = (
+    By.CSS_SELECTOR,
+    'input[type="checkbox"], input[type="radio"]',
+)
+
 
 @dataclass(frozen=True)
 class Credenciales:
@@ -158,13 +181,232 @@ def esperar_enlace_por_texto(
     return WebDriverWait(driver, TIMEOUT).until(buscar)
 
 
-def abrir_menu_matricula(driver: WebDriver) -> None:
-    """Abre el menú superior "Matrícula" del portal."""
-    menu = esperar_elemento_por_texto(
-        driver, SELECTOR_MENUS, "matricula", exacto=True
-    )
+def abrir_menu_matricula(
+    driver: WebDriver,
+    selector: tuple[str, str] | None = None,
+) -> None:
+    """Abre el menú superior "Matrícula" del portal.
+
+    ``selector`` permite fijar el menú con un XPath concreto (por ejemplo,
+    el id ``menu$MenuDropDown$6``). Si no se indica o no aparece, se busca
+    por su texto.
+    """
+    menu = None
+    if selector is not None:
+        try:
+            menu = WebDriverWait(driver, TIMEOUT).until(
+                EC.element_to_be_clickable(selector)
+            )
+        except (TimeoutException, WebDriverException):
+            menu = None
+
+    if menu is None:
+        menu = esperar_elemento_por_texto(
+            driver, SELECTOR_MENUS, "matricula", exacto=True
+        )
+
     hacer_clic(driver, menu)
     print("Menú Matrícula abierto.")
+
+
+def casilla_en_columna(casilla: WebElement, etiqueta: str) -> bool:
+    """Indica si la casilla está bajo una columna con ese encabezado."""
+    buscada = normalizar(etiqueta)
+    try:
+        fila = casilla.find_element(By.XPATH, "./ancestor::tr[1]")
+        tabla = fila.find_element(By.XPATH, "./ancestor::table[1]")
+        celdas = fila.find_elements(By.XPATH, "./td")
+        celda = casilla.find_element(By.XPATH, "./ancestor::td[1]")
+        posicion = celdas.index(celda)
+    except (WebDriverException, ValueError):
+        return False
+
+    for fila_encabezado in tabla.find_elements(By.XPATH, ".//tr")[:3]:
+        if fila_encabezado == fila:
+            continue
+        celdas_encabezado = fila_encabezado.find_elements(
+            By.XPATH, "./th|./td"
+        )
+        if len(celdas_encabezado) <= posicion:
+            continue
+        if buscada in normalizar(celdas_encabezado[posicion].text):
+            return True
+    return False
+
+
+def _casilla_de_encabezado(casilla: WebElement) -> bool:
+    """Indica si la casilla está en un encabezado de tabla."""
+    try:
+        casilla.find_element(
+            By.XPATH, "./ancestor::th[1] | ./ancestor::thead[1]"
+        )
+        return True
+    except WebDriverException:
+        pass
+
+    try:
+        fila = casilla.find_element(By.XPATH, "./ancestor::tr[1]")
+    except WebDriverException:
+        return False
+    return bool(fila.find_elements(By.XPATH, "./th"))
+
+
+def _contexto(elemento: WebElement) -> str:
+    """Texto y atributos cercanos a un elemento, para comparar etiquetas."""
+    partes = [
+        elemento.get_attribute(nombre) or ""
+        for nombre in ("name", "id", "value", "title", "aria-label")
+    ]
+    try:
+        fila = elemento.find_element(By.XPATH, "./ancestor::tr[1]")
+        partes.append(fila.text)
+    except WebDriverException:
+        pass
+
+    # La etiqueta "Seleccionar" puede estar en un <label> contenedor, en un
+    # hermano o asociada por el atributo for/id.
+    try:
+        etiquetas = elemento.find_elements(
+            By.XPATH,
+            "./ancestor::label[1] | ./following-sibling::label[1]",
+        )
+        partes.extend(etiqueta.text for etiqueta in etiquetas)
+        identificador = elemento.get_attribute("id")
+        if identificador:
+            for etiqueta in elemento.find_elements(By.XPATH, "//label"):
+                if etiqueta.get_attribute("for") == identificador:
+                    partes.append(etiqueta.text)
+    except WebDriverException:
+        pass
+
+    return normalizar(" ".join(partes))
+
+
+def _buscar_institucion(driver: WebDriver) -> WebElement | bool:
+    """Busca la primera casilla o enlace "Seleccionar" de los resultados."""
+    for casilla in driver.find_elements(*SELECTOR_CASILLAS):
+        if not casilla.is_displayed() or not casilla.is_enabled():
+            continue
+        # Descarta encabezados: casillas dentro de <th>/<thead> o filas con
+        # celdas <th> (por ejemplo, "Seleccionar todos").
+        if _casilla_de_encabezado(casilla):
+            continue
+
+        contexto = _contexto(casilla)
+        if "seleccion" in contexto and "todo" not in contexto:
+            return casilla
+        if casilla_en_columna(casilla, "seleccion"):
+            return casilla
+
+    for enlace in driver.find_elements(*SELECTOR_ENLACES):
+        contenido = normalizar(enlace.get_attribute("textContent") or "")
+        if "seleccion" not in contenido:
+            continue
+        if enlace.is_displayed() and enlace.is_enabled():
+            return enlace
+
+    for enlace in driver.find_elements(*SELECTOR_SELECCIONAR_INSTITUCION):
+        if enlace.is_displayed() and enlace.is_enabled():
+            return enlace
+
+    # Último recurso: primera casilla de una fila de datos, aunque el
+    # encabezado no diga "Seleccionar". Se descartan la cabecera y las
+    # casillas de "seleccionar todos".
+    for casilla in driver.find_elements(*SELECTOR_CASILLAS):
+        if not casilla.is_displayed() or not casilla.is_enabled():
+            continue
+        if _casilla_de_encabezado(casilla):
+            continue
+        try:
+            fila = casilla.find_element(By.XPATH, "./ancestor::tr[1]")
+            tabla = fila.find_element(By.XPATH, "./ancestor::table[1]")
+            filas = tabla.find_elements(By.XPATH, ".//tr")
+        except WebDriverException:
+            continue
+        if filas and filas[0] == fila:
+            continue
+        if "todo" in _contexto(casilla):
+            continue
+        return casilla
+
+    return False
+
+
+def seleccionar_institucion(
+    driver: WebDriver,
+    selector_seleccionar: tuple[str, str] | None = None,
+) -> None:
+    """Hace clic en "Buscar Instituciones" y elige la primera institución.
+
+    Se acepta tanto una casilla de verificación "Seleccionar" como el enlace
+    de selección del finder de instituciones.
+    """
+    boton = WebDriverWait(driver, TIMEOUT).until(
+        EC.element_to_be_clickable(SELECTOR_BUSCAR_INSTITUCIONES)
+    )
+    hacer_clic(driver, boton)
+    print("Búsqueda de instituciones ejecutada.")
+
+    if selector_seleccionar is not None:
+        try:
+            elemento = WebDriverWait(driver, TIMEOUT).until(
+                EC.element_to_be_clickable(selector_seleccionar)
+            )
+        except (TimeoutException, WebDriverException):
+            elemento = WebDriverWait(driver, TIMEOUT).until(_buscar_institucion)
+    else:
+        elemento = WebDriverWait(driver, TIMEOUT).until(_buscar_institucion)
+    try:
+        es_casilla = (
+            elemento.get_attribute("type") or ""
+        ).strip().lower() == "checkbox"
+    except WebDriverException:
+        es_casilla = False
+
+    if es_casilla:
+        try:
+            if elemento.is_selected():
+                print("La casilla 'Seleccionar' ya estaba marcada.")
+                esperar_carga_completa(driver)
+                return
+        except WebDriverException:
+            pass
+
+    hacer_clic(driver, elemento)
+
+    # Si el clic no dejó marcada la casilla, se reintenta por JavaScript y,
+    # como último recurso, se hace clic en su etiqueta asociada.
+    if es_casilla:
+        try:
+            marcada = elemento.is_selected()
+            if not marcada:
+                driver.execute_script("arguments[0].click();", elemento)
+                print("La casilla no quedó marcada; se reintentó el clic.")
+                marcada = elemento.is_selected()
+
+            if not marcada:
+                try:
+                    etiqueta = elemento.find_element(
+                        By.XPATH,
+                        "./ancestor::label[1] "
+                        "| ./following-sibling::label[1]",
+                    )
+                    driver.execute_script("arguments[0].click();", etiqueta)
+                    marcada = elemento.is_selected()
+                except WebDriverException:
+                    pass
+
+            print(f"Casilla marcada: {marcada}.")
+            if not marcada:
+                print(
+                    "ADVERTENCIA: no se pudo marcar la casilla "
+                    "'Seleccionar'. Revisa el HTML de la tabla."
+                )
+        except WebDriverException:
+            pass
+
+    esperar_carga_completa(driver)
+    print(f"Institución seleccionada. URL: {driver.current_url}")
 
 
 def aceptar_alerta_si_existe(

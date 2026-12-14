@@ -44,25 +44,45 @@ El script lee `consolidados/Estudiantes_Consolidado_Final.xlsx`, toma las
 filas cuya columna **Situación Académica** sea `Reprobado` y usa el valor
 de la columna **Identificación** para buscarlas en el portal.
 
+### Catálogo de sedes
+
+Mientras no exista la base de datos, `consolidados/sedes.csv` servirá como
+tabla de referencia. Debe tener al menos una columna de código y otra de
+nombre:
+
+```csv
+codigo,nombre
+PRE,Preescolar
+ALM,Almacén
+```
+
+El lector `simat.sedes` acepta mayúsculas y tildes en los encabezados,
+separador `,` o `;`, y variantes como `ID`/`Code` para el código y
+`Nombre Sede`/`Sede` para el nombre. `buscar_sede()` compara sin
+distinguir mayúsculas ni tildes. El archivo aún no existe en el
+repositorio; se agregará cuando se hagan las pruebas.
+
 ## Arquitectura
 
 El código común a todos los procesos vive en el paquete `simat`:
 
 - `simat.sesion`: carga de credenciales, apertura de Chrome, login,
-  helpers de clic/escritura, esperas de carga y de DOM estable, y manejo
-  de alertas.
+  helpers de clic/escritura, esperas de carga y de DOM estable, manejo de
+  alertas y búsqueda/selección de la institución.
 - `simat.proceso.ProcesoSimat`: clase base con el ciclo de vida común
   (`preparar` → credenciales → abrir navegador → login → `procesar` →
   cerrar). Cada proceso solo implementa su trabajo específico.
 - `simat.texto.normalizar`: comparación de textos sin mayúsculas ni tildes.
 - `simat.consolidado` y `simat.reportes`: lectura del Excel y del CSV.
+- `simat.sedes`: lectura del catálogo `consolidados/sedes.csv` (tabla de
+  referencia provisional antes de la base de datos).
 
 Los procesos concretos heredan de `ProcesoSimat`:
 
 | Archivo | Clase | Estado |
 | --- | --- | --- |
 | `reportar_reprobados.py` | `ReportadorReprobados` | Completo |
-| `matriculas_masivas.py` | `MatriculadorMasivo` | Inicia sesión; flujo de matrícula pendiente |
+| `matriculas_masivas.py` | `MatriculadorMasivo` | Navega a Promoción y matrícula oficial, busca y selecciona la institución; formulario pendiente |
 
 Para agregar un proceso nuevo basta con crear una subclase de
 `ProcesoSimat` e implementar `procesar(driver)` (y `preparar()` si hay que
@@ -83,9 +103,10 @@ con `python interfaz.py`.
 
 Ventana de 640x480 con los botones **Reportar reprobados** (pide
 confirmación antes de ejecutar el proceso) y **Matrículas masivas** (abre
-la sesión y ejecuta `MatriculadorMasivo`; el flujo de matrícula está
-pendiente de implementar). Ambos se ejecutan en segundo plano y bloquean
-los botones mientras trabajan.
+la sesión, navega a **Matrícula → Promoción y matrícula oficial** y
+ejecuta `MatriculadorMasivo`; el formulario de matrícula está pendiente de
+implementar). Ambos se ejecutan en segundo plano y bloquean los botones
+mientras trabajan.
 
 ### Ejecución por consola
 
@@ -97,7 +118,7 @@ python reportar_reprobados.py
 
 El navegador queda abierto hasta que presiones Enter en la consola.
 
-Para probar la sesión compartida y el esqueleto de matrículas masivas:
+Para probar la sesión compartida y la navegación de matrículas masivas:
 
 ```powershell
 python matriculas_masivas.py

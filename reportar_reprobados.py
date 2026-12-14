@@ -38,23 +38,9 @@ from simat.sesion import (
     esperar_dom_estable,
     esperar_enlace_por_texto,
     hacer_clic,
+    seleccionar_institucion,
 )
 from simat.texto import normalizar
-
-# Botón y casilla de la institución en la página "Registrar Reprobados".
-SELECTOR_BUSCAR_INSTITUCIONES = (
-    By.XPATH,
-    "//input[@value='Buscar Instituciones']",
-)
-# Enlace de selección de la institución en los resultados de búsqueda.
-# Toma la primera institución encontrada. Si en el futuro se necesita fijar
-# una institución concreta, agregar el filtro por su identificador `sp`:
-#   "//a[contains(@href, 'BusqInstRep/$FinderInstituciones.$DirectLink') "
-#   "and contains(@href, 'sp=S223855001275')]"
-SELECTOR_CASILLA_INSTITUCION = (
-    By.XPATH,
-    "//a[contains(@href, 'BusqInstRep/$FinderInstituciones.$DirectLink')]",
-)
 
 # Formulario de búsqueda de estudiantes en la página de reprobados.
 # El campo recibe el número de documento y el botón ejecuta la búsqueda.
@@ -104,18 +90,7 @@ def navegar_a_reportar_reprobados(driver: WebDriver) -> None:
         f"| Título: {driver.title}"
     )
 
-    boton_buscar = WebDriverWait(driver, TIMEOUT).until(
-        EC.element_to_be_clickable(SELECTOR_BUSCAR_INSTITUCIONES)
-    )
-    hacer_clic(driver, boton_buscar)
-    print("Búsqueda de instituciones ejecutada.")
-
-    casilla_institucion = WebDriverWait(driver, TIMEOUT).until(
-        EC.element_to_be_clickable(SELECTOR_CASILLA_INSTITUCION)
-    )
-    hacer_clic(driver, casilla_institucion)
-    esperar_carga_completa(driver)
-    print(f"Institución seleccionada. URL: {driver.current_url}")
+    seleccionar_institucion(driver)
 
 
 def _es_checkbox_reprobar(checkbox: WebElement) -> bool:
