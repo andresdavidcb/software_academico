@@ -4,6 +4,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox
 
+from generar_reporte_simat import GeneradorReportesSimat
 from matriculas_masivas import MatriculadorMasivo
 from reportar_reprobados import ReportadorReprobados
 from simat.proceso import ProcesoSimat
@@ -46,6 +47,14 @@ class InterfazReporte(tk.Tk):
         )
         self.boton_matriculas.pack(pady=10)
 
+        self.boton_reportes_simat = tk.Button(
+            contenedor,
+            text="Generar reportes SIMAT",
+            width=25,
+            command=self._generar_reportes_simat,
+        )
+        self.boton_reportes_simat.pack(pady=10)
+
     def _confirmar_reporte(self) -> None:
         respuesta = messagebox.askyesno(
             title="Confirmar reporte",
@@ -69,12 +78,20 @@ class InterfazReporte(tk.Tk):
             "Revisa la consola para ver el detalle.",
         )
 
+    def _generar_reportes_simat(self) -> None:
+        self._iniciar_proceso(
+            GeneradorReportesSimat(),
+            "La generación de reportes SIMAT finalizó. "
+            "Revisa la consola para ver el detalle.",
+        )
+
     def _iniciar_proceso(
         self, proceso: ProcesoSimat, mensaje_final: str
     ) -> None:
         """Deshabilita la ventana y ejecuta el proceso en segundo plano."""
         self.boton_reportar.config(state=tk.DISABLED)
         self.boton_matriculas.config(state=tk.DISABLED)
+        self.boton_reportes_simat.config(state=tk.DISABLED)
         threading.Thread(
             target=self._ejecutar_proceso,
             args=(proceso, mensaje_final),
@@ -105,6 +122,7 @@ class InterfazReporte(tk.Tk):
     def _reactivar_botones(self) -> None:
         self.boton_reportar.config(state=tk.NORMAL)
         self.boton_matriculas.config(state=tk.NORMAL)
+        self.boton_reportes_simat.config(state=tk.NORMAL)
 
 
 def main() -> None:
