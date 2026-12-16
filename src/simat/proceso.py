@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 from selenium.webdriver.remote.webdriver import WebDriver
 
@@ -23,8 +24,13 @@ class ProcesoSimat(ABC):
     trabajo específico de cada proceso.
     """
 
-    def __init__(self, credenciales: Credenciales | None = None) -> None:
+    def __init__(
+        self,
+        credenciales: Credenciales | None = None,
+        directorio_descarga: str | Path | None = None,
+    ) -> None:
         self.credenciales = credenciales
+        self.directorio_descarga = directorio_descarga
 
     def ejecutar(self, esperar_enter: bool = True) -> None:
         """Ejecuta el proceso completo.
@@ -36,7 +42,7 @@ class ProcesoSimat(ABC):
             return
 
         credenciales = self.credenciales or obtener_credenciales()
-        driver = abrir_navegador()
+        driver = abrir_navegador(self.directorio_descarga)
         try:
             if iniciar_sesion(driver, credenciales):
                 self.procesar(driver)

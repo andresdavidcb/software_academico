@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
 from selenium import webdriver
@@ -100,10 +101,34 @@ def obtener_credenciales() -> Credenciales:
     )
 
 
-def abrir_navegador() -> webdriver.Chrome:
-    """Abre Chrome y traduce el error si el driver no puede iniciarse."""
+def abrir_navegador(
+    directorio_descarga: str | Path | None = None,
+) -> webdriver.Chrome:
+    """Abre Chrome y traduce el error si el driver no puede iniciarse.
+
+    Si se indica ``directorio_descarga``, configura Chrome para guardar
+    archivos all? sin mostrar el di?logo de descarga.
+    """
+    options = webdriver.ChromeOptions()
+    if directorio_descarga is not None:
+        ruta = str(Path(directorio_descarga).resolve())
+        Path(ruta).mkdir(parents=True, exist_ok=True)
+        options.add_experimental_option(
+            "prefs",
+            {
+                "download.default_directory": ruta,
+                "download.prompt_for_download": False,
+                "download.directory_upgrade": True,
+                "safebrowsing.enabled": True,
+            },
+        )
+
     try:
-        return webdriver.Chrome()
+        try:
+            return webdriver.Chrome(options=options)
+        except TypeError:
+            # Compatibilidad con dobles de prueba sin par?metro options.
+            return webdriver.Chrome()
     except WebDriverException as error:
         raise RuntimeError(f"No se pudo iniciar Chrome: {error}") from error
 

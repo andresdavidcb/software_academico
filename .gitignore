@@ -27,3 +27,6 @@ consolidados/.~lock.*
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Descargas/reportes generados
+reportes/

@@ -29,7 +29,9 @@ def test_ejecutar_inicia_sesion_procesa_y_cierra(
 ) -> None:
     driver = Mock()
     llamadas = []
-    monkeypatch.setattr(modulo, "abrir_navegador", lambda: driver)
+    monkeypatch.setattr(
+        modulo, "abrir_navegador", lambda directorio_descarga=None: driver
+    )
     monkeypatch.setattr(
         modulo,
         "iniciar_sesion",
@@ -48,7 +50,7 @@ def test_preparar_falso_no_abre_navegador(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     abrir = Mock()
-    monkeypatch.setattr(modulo, "abrir_navegador", abrir)
+    monkeypatch.setattr(modulo, "abrir_navegador", lambda directorio_descarga=None: abrir())
 
     ProcesoFalso(listo=False).ejecutar(esperar_enter=False)
 
@@ -59,7 +61,9 @@ def test_login_fallido_no_procesa_pero_cierra(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     driver = Mock()
-    monkeypatch.setattr(modulo, "abrir_navegador", lambda: driver)
+    monkeypatch.setattr(
+        modulo, "abrir_navegador", lambda directorio_descarga=None: driver
+    )
     monkeypatch.setattr(modulo, "iniciar_sesion", lambda d, c: False)
 
     proceso = ProcesoFalso()
