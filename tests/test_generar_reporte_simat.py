@@ -53,11 +53,12 @@ def test_almacenar_consulta_nombra_con_fecha_actual(
     monkeypatch.setattr(modulo, "clic_elemento", lambda d, locator: clics.append(locator))
     monkeypatch.setattr(modulo, "esperar_elemento", fake_esperar)
     monkeypatch.setattr(modulo, "save_click", lambda d: clics.append(("save",)))
-    monkeypatch.setattr(
-        modulo.dt,
-        "datetime",
-        Mock(now=Mock(return_value=dt.datetime(2026, 12, 15, 14, 5, 9))),
-    )
+    class FechaFija(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 15, 14, 5, 9)
+
+    monkeypatch.setattr(modulo.dt, "datetime", FechaFija)
 
     modulo.almacenar_consulta(driver)
 
@@ -163,6 +164,7 @@ def test_rellenar_anio_procesos_por_lotes_usa_xpath_y_current_year(
 ) -> None:
     driver = Mock()
     campo = Mock()
+    sleeps = []
 
     def fake_esperar(d, locator, *, clickable=False, timeout=modulo.TIEMPO_ESPERA_ELEMENTO):
         assert d is driver
@@ -172,11 +174,15 @@ def test_rellenar_anio_procesos_por_lotes_usa_xpath_y_current_year(
 
     monkeypatch.setattr(modulo, "esperar_elemento", fake_esperar)
     monkeypatch.setattr(modulo, "obtener_anio_consulta", lambda: 2027)
+    monkeypatch.setattr(modulo.time, "sleep", lambda s: sleeps.append(s))
 
     modulo.rellenar_anio_procesos_por_lotes(driver)
 
-    campo.clear.assert_called_once()
-    campo.send_keys.assert_called_once_with("2027")
+    assert sleeps == [30]
+    driver.refresh.assert_called_once()
+    assert campo.clear.call_count == 2
+    assert campo.send_keys.call_count == 2
+    campo.send_keys.assert_called_with("2027")
 
 
 def test_abrir_procesos_por_lotes_usa_selectores_indicados(monkeypatch) -> None:
@@ -258,10 +264,10 @@ def test_descargar_y_descomprimir_resultado_si_es_resultado(
         creado["previos"] = archivos_previos
         return tmp_path / "reporte.zip"
 
-    def fake_descomprimir(ruta_zip, carpeta):
+    def fake_procesar(ruta_zip, carpeta):
         creado["zip"] = ruta_zip
         creado["destino"] = carpeta
-        return carpeta
+        return tmp_path / "reporte.csv"
 
     monkeypatch.setattr(
         modulo,
@@ -269,14 +275,14 @@ def test_descargar_y_descomprimir_resultado_si_es_resultado(
         lambda d, locator, clickable=False, timeout=modulo.TIEMPO_ESPERA_ELEMENTO: enlace,
     )
     monkeypatch.setattr(modulo, "esperar_descarga", fake_esperar_descarga)
-    monkeypatch.setattr(modulo, "descomprimir_zip", fake_descomprimir)
+    monkeypatch.setattr(modulo, "procesar_zip_reporte", fake_procesar)
 
     resultado = modulo.descargar_y_descomprimir_resultado(
         driver, "Resultado", directorio=tmp_path
     )
 
     enlace.click.assert_called_once()
-    assert resultado == tmp_path / "reporte.zip"
+    assert resultado == tmp_path / "reporte.csv"
     assert creado["carpeta"] == tmp_path
     assert creado["zip"] == tmp_path / "reporte.zip"
     assert creado["destino"] == tmp_path
@@ -299,11 +305,49 @@ def test_descargar_y_descomprimir_resultado_ignora_otro_texto(
     assert resultado is None
 
 
-def test_descomprimir_zip_extrae_contenido(tmp_path) -> None:
+def test_procesar_zip_reporte_convierte_txt_a_csv_xlsx_y_limpia(
+    tmp_path, monkeypatch
+) -> None:
     zip_path = tmp_path / "archivo.zip"
+    contenido = (
+        "Nombre,Grupo,Edad,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16\n"
+        "Ana,2A,10,4,5,6,7,8,9,10,11,12,13,14,15,16\n"
+        "Luis,1A,11,4,5,6,7,8,9,10,11,12,13,14,15,16\n"
+    )
     with modulo.zipfile.ZipFile(zip_path, "w") as zf:
-        zf.writestr("datos.txt", "hola")
+        zf.writestr("proc9448955.txt", contenido)
 
-    destino = modulo.descomprimir_zip(zip_path, tmp_path / "salida")
+    class FechaFija(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 15, 14, 5, 9)
 
-    assert (destino / "datos.txt").read_text(encoding="utf-8") == "hola"
+    monkeypatch.setattr(modulo.dt, "datetime", FechaFija)
+
+    resultado = modulo.procesar_zip_reporte(zip_path, tmp_path)
+
+    csv_path = tmp_path / "proc9448955.csv"
+    xlsx_path = tmp_path / "matricula_inicial_2026-12-15_14-05-09.xlsx"
+    assert resultado == xlsx_path
+    assert csv_path.exists()
+    assert xlsx_path.exists()
+    assert not zip_path.exists()
+    assert not (tmp_path / "proc9448955.txt").exists()
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(xlsx_path)
+    ws = wb.active
+    assert ws.max_column == 14
+    assert [ws.cell(1, c).value for c in range(1, 15)] == [
+        "Nombre", "Grupo", "Edad", "c4", "c5", "c6", "c7",
+        "c8", "c9", "c10", "c11", "c12", "c13", "c14",
+    ]
+    # Ordenado por Grupo (columna B) ascendente.
+    assert [ws.cell(2, c).value for c in range(1, 4)] == ["Luis", "1A", "11"]
+    assert [ws.cell(3, c).value for c in range(1, 4)] == ["Ana", "2A", "10"]
+    assert len(ws.tables) == 1
+    tabla = next(iter(ws.tables.values()))
+    assert tabla.ref == "A1:N3"
+    assert ws.auto_filter.ref == "A1:N3"
+

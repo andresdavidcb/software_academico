@@ -8,10 +8,14 @@ from generar_reporte_simat import GeneradorReportesSimat
 from matriculas_masivas import MatriculadorMasivo
 from reportar_reprobados import ReportadorReprobados
 from simat.proceso import ProcesoSimat
+from sincronizar_matriculas_sges import SincronizadorMatriculasSGES
+from dotenv import load_dotenv
+import os
+load_dotenv()
 
 ANCHO = 640
 ALTO = 480
-TITULO = "Reporte de reprobados"
+TITULO = f"PROCESOS ACADÉMICOS {os.getenv("NOMBRE_INSTITUCION")}"
 MENSAJE_CONFIRMACION = (
     "Está a punto de reprobar los estudiantes del año lectivo, una vez "
     "presione Sí el proceso se hará efectivo y no se podrán deshacer "
@@ -55,6 +59,14 @@ class InterfazReporte(tk.Tk):
         )
         self.boton_reportes_simat.pack(pady=10)
 
+        self.boton_sincronizar_sges = tk.Button(
+            contenedor,
+            text="Sincronizar matriculas SGES",
+            width=25,
+            command=self._sincronizar_matriculas_sges,
+        )
+        self.boton_sincronizar_sges.pack(pady=10)
+
     def _confirmar_reporte(self) -> None:
         respuesta = messagebox.askyesno(
             title="Confirmar reporte",
@@ -79,50 +91,51 @@ class InterfazReporte(tk.Tk):
         )
 
     def _generar_reportes_simat(self) -> None:
-        self._iniciar_proceso(
-            GeneradorReportesSimat(),
-            "La generación de reportes SIMAT finalizó. "
-            "Revisa la consola para ver el detalle.",
-        )
+        self._iniciar_proceso(GeneradorReportesSimat())
 
-    def _iniciar_proceso(
-        self, proceso: ProcesoSimat, mensaje_final: str
-    ) -> None:
+    def _sincronizar_matriculas_sges(self) -> None:
+        self._iniciar_proceso(SincronizadorMatriculasSGES())
+
+    def _iniciar_proceso(self, proceso: object, mensaje_final: str = "") -> None:
         """Deshabilita la ventana y ejecuta el proceso en segundo plano."""
-        self.boton_reportar.config(state=tk.DISABLED)
-        self.boton_matriculas.config(state=tk.DISABLED)
-        self.boton_reportes_simat.config(state=tk.DISABLED)
+        self._configurar_botones(tk.DISABLED)
         threading.Thread(
             target=self._ejecutar_proceso,
             args=(proceso, mensaje_final),
             daemon=True,
         ).start()
 
-    def _ejecutar_proceso(
-        self, proceso: ProcesoSimat, mensaje_final: str
-    ) -> None:
+    def _ejecutar_proceso(self, proceso: object, mensaje_final: str = "") -> None:
         try:
             proceso.ejecutar(esperar_enter=False)
-        except (Exception, SystemExit) as error:
-            mensaje = str(error) or error.__class__.__name__
-            self.after(0, self._mostrar_error, mensaje)
+        except (Exception, SystemExit):
+            self.after(0, self._mostrar_error)
         else:
             self.after(
                 0,
                 messagebox.showinfo,
                 "Proceso finalizado",
-                mensaje_final,
+                "El procedimiento se realizó correctamente",
             )
         finally:
             self.after(0, self._reactivar_botones)
 
-    def _mostrar_error(self, mensaje: str) -> None:
-        messagebox.showerror("Error", mensaje)
+    def _mostrar_error(self) -> None:
+        messagebox.showerror(
+            "Error", "Ops, algo salió mal, intento de nuevo más tarde!"
+        )
+
+    def _configurar_botones(self, estado: str) -> None:
+        for boton in (
+            self.boton_reportar,
+            self.boton_matriculas,
+            self.boton_reportes_simat,
+            self.boton_sincronizar_sges,
+        ):
+            boton.config(state=estado)
 
     def _reactivar_botones(self) -> None:
-        self.boton_reportar.config(state=tk.NORMAL)
-        self.boton_matriculas.config(state=tk.NORMAL)
-        self.boton_reportes_simat.config(state=tk.NORMAL)
+        self._configurar_botones(tk.NORMAL)
 
 
 def main() -> None:

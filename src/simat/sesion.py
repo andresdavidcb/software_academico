@@ -127,7 +127,7 @@ def abrir_navegador(
         try:
             return webdriver.Chrome(options=options)
         except TypeError:
-            # Compatibilidad con dobles de prueba sin par?metro options.
+            # Compatibilidad con dobles de prueba sin parámetro options.
             return webdriver.Chrome()
     except WebDriverException as error:
         raise RuntimeError(f"No se pudo iniciar Chrome: {error}") from error
