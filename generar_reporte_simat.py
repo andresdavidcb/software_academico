@@ -183,13 +183,13 @@ def hacer_clic_generar(driver: WebDriver) -> None:
 
 
 def abrir_procesos_por_lotes(driver: WebDriver) -> None:
-    """Abre Administraci?n > Procesos por lotes."""
+    """Abre Administración > Procesos por lotes."""
     clic_elemento(driver, SELECTOR_MENU_ADMIN)
     clic_elemento(driver, SELECTOR_SUBMENU_PROCESOS_LOTES)
 
 
 def rellenar_anio_procesos_por_lotes(driver: WebDriver) -> None:
-    """Rellena el a?o en Procesos por lotes con el a?o de consulta."""
+    """Rellena el año en Procesos por lotes con el año de consulta."""
     campo = esperar_elemento(
         driver, SELECTOR_ANIO_PROCESOS_LOTES, clickable=True
     )

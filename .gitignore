@@ -1,6 +1,9 @@
 # Credenciales locales
 .env
 
+# Registro de errores de la aplicación
+edusync_errores.log
+
 # Entornos virtuales
 .venv/
 venv/

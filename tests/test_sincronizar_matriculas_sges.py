@@ -30,4 +30,4 @@ def test_verificar_anio_escolar_imprime_y_valida(monkeypatch, capsys) -> None:
 
     assert anio == 2027
     wait.until.assert_called_once()
-    assert "A?o escolar detectado en SGES: 2027" in capsys.readouterr().out
+    assert "Año escolar detectado en SGES: 2027" in capsys.readouterr().out

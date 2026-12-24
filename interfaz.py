@@ -1,26 +1,30 @@
-"""Interfaz gr?fica profesional de EduSync."""
+"""Interfaz gráfica profesional de EduSync."""
 
 from __future__ import annotations
 
-import os
+import sys
 import threading
 import tkinter as tk
+import traceback
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from tkinter import messagebox
 
-from dotenv import load_dotenv
-
+from consolidados_sges import GeneradorConsolidadoFinal
 from generar_reporte_simat import GeneradorReportesSimat
 from matriculas_masivas import MatriculadorMasivo
 from reportar_reprobados import ReportadorReprobados
+from simat.auth import AuthError, autenticar_usuario
+from simat.entorno import cargar_env
 from sincronizar_matriculas_sges import SincronizadorMatriculasSGES
 
 APP_NAME = "EduSync"
-APP_TAGLINE = "Gestión acad?mica automatizada"
+APP_TAGLINE = "Gestión académica automatizada"
 ANCHO = 1100
 ALTO = 700
 MENSAJE_CONFIRMACION = (
-    "Está a punto de reprobar los estudiantes del a?o lectivo. "
+    "Está a punto de reprobar los estudiantes del año lectivo. "
     "Una vez presione Sí, el proceso se hará efectivo y no se podrán deshacer los cambios."
 )
 
@@ -37,7 +41,7 @@ class EduSyncApp(tk.Tk):
 
     def __init__(self) -> None:
         super().__init__()
-        load_dotenv()
+        cargar_env()
         self.title(APP_NAME)
         self.geometry(f"{ANCHO}x{ALTO}")
         self.minsize(980, 640)
@@ -74,11 +78,12 @@ class EduSyncApp(tk.Tk):
         ]
         self.menu_actions = {
             "fin": [
-                ("Registrar reprobados", "Marca en SIMAT los estudiantes reprobados seg?n el consolidado.", self._confirmar_reprobados, True),
+                ("Registrar reprobados", "Marca en SIMAT los estudiantes reprobados según el consolidado.", self._confirmar_reprobados, True),
+                ("Generar consolidado final", "Descarga el consolidado final desde SGES en la carpeta consolidados.", self._generar_consolidado_final, True),
                 ("Generar cuadro de eficiencia interna", "Módulo en preparación. Próximamente disponible.", self._proximamente, False),
             ],
             "inicio": [
-                ("Matr?culas masivas", "Ejecuta la matrícula masiva por sede y grado en SIMAT.", self._ejecutar_matriculas_masivas, True),
+                ("Matrículas masivas", "Matrículas masivas por sede y grado en SIMAT.", self._ejecutar_matriculas_masivas, True),
                 ("Generar reportes SIMAT", "Genera, descarga y procesa el reporte de matrículas desde SIMAT.", self._generar_reportes_simat, True),
                 ("Sincronización matrículas SGES", "Conecta con SGES y valida/configura el año escolar para sincronización.", self._sincronizar_matriculas_sges, True),
             ],
@@ -169,7 +174,7 @@ class EduSyncApp(tk.Tk):
         ).pack(anchor="w", pady=(6, 24))
 
         self._labeled_entry(card, "Usuario", "usuario")
-        self._labeled_entry(card, "Contrase?a", "contrasena", show="*")
+        self._labeled_entry(card, "Contraseña", "contrasena", show="*")
 
         self.login_error_var = tk.StringVar(value="")
         tk.Label(
@@ -202,7 +207,7 @@ class EduSyncApp(tk.Tk):
 
         tk.Label(
             card,
-            text="Acceso local de la aplicaci?n EduSync.",
+            text="Acceso local de la aplicación EduSync.",
             bg=self.colors["card"],
             fg=self.colors["muted"],
             font=("Segoe UI", 9),
@@ -314,7 +319,7 @@ class EduSyncApp(tk.Tk):
         ).pack(fill="x", pady=(0, 10))
         tk.Button(
             side_footer,
-            text="Cerrar sesi?n",
+            text="Cerrar sesión",
             command=self.logout,
             bg="#1A4468",
             fg=self.colors["white"],
@@ -338,7 +343,7 @@ class EduSyncApp(tk.Tk):
         title_box.pack(side="left", fill="x", expand=True)
         tk.Label(
             title_box,
-            text="Centro de automatizaci?n acad?mica",
+            text="Centro de automatización académica",
             bg=self.colors["bg"],
             fg=self.colors["muted"],
             font=("Segoe UI", 10),
@@ -436,11 +441,11 @@ class EduSyncApp(tk.Tk):
         c.create_oval(mid-r, mid-r, mid+r, mid+r, fill="#FFFFFF", outline="")
         return c
 
-    # ----------------------------- Navegaci?n ----------------------------- #
+    # ----------------------------- Navegación ----------------------------- #
     def show_login(self) -> None:
         self.app_view.pack_forget()
         self.login_view.pack(fill="both", expand=True)
-        self.status_var.set("Listo para iniciar sesi?n.")
+        self.status_var.set("Listo para iniciar sesión.")
         self.login_error_var.set("")
         self.entry_usuario.delete(0, tk.END)
         self.entry_contrasena.delete(0, tk.END)
@@ -467,15 +472,15 @@ class EduSyncApp(tk.Tk):
         self.action_buttons = []
 
         if key == "fin":
-            self.header_title.config(text="Finalizaci?n a?o escolar")
+            self.header_title.config(text="Finalización año escolar")
             self.header_subtitle.config(text="Cierre acad?mico y control de resultados del periodo.")
-            self.content_title.config(text="Procesos de finalizaci?n")
-            self.content_desc.config(text="Selecciona una acci?n para ejecutar el proceso correspondiente.")
+            self.content_title.config(text="Procesos de finalización")
+            self.content_desc.config(text="Selecciona una acción para ejecutar el proceso correspondiente.")
         else:
-            self.header_title.config(text="Inicio de a?o escolar")
-            self.header_subtitle.config(text="Preparaci?n operativa y sincronizaci?n para el nuevo a?o lectivo.")
+            self.header_title.config(text="Inicio de año escolar")
+            self.header_subtitle.config(text="Preparación operativa y sincronización para el nuevo año lectivo.")
             self.content_title.config(text="Procesos de inicio")
-            self.content_desc.config(text="Ejecuta matr?culas, reportes y sincronizaci?n con las plataformas integradas.")
+            self.content_desc.config(text="Ejecuta matrículas, reportes y sincronización con las plataformas integradas.")
 
         actions = self.menu_actions.get(key, [])
 
@@ -506,7 +511,7 @@ class EduSyncApp(tk.Tk):
 
             btn = tk.Button(
                 card,
-                text="Ejecutar" if enabled else "Pr?ximamente",
+                text="Ejecutar" if enabled else "Próximamente",
                 command=cmd,
                 bg=self.colors["primary"] if enabled else "#CBD5E1",
                 fg=self.colors["white"] if enabled else "#475569",
@@ -523,37 +528,51 @@ class EduSyncApp(tk.Tk):
             btn.pack(anchor="w")
             self.action_buttons.append(btn)
 
-        self.status_var.set(f"Secci?n activa: {self.header_title.cget('text')}")
+        self.status_var.set(f"Sección activa: {self.header_title.cget('text')}")
 
     # ----------------------------- Login ----------------------------- #
     def _login(self) -> None:
         usuario = (self.entry_usuario.get() or "").strip()
         contrasena = self.entry_contrasena.get() or ""
 
-        esperado_user = (os.getenv("app_user", "") or "").strip()
-        esperado_pass = os.getenv("app_password", "") or ""
-
-        if not esperado_user or not esperado_pass:
+        self.login_error_var.set("")
+        self.status_var.set("Validando credenciales...")
+        self.btn_login.config(state=tk.DISABLED)
+        self.update_idletasks()
+        try:
+            usuario_db = autenticar_usuario(usuario, contrasena)
+        except AuthError as error:
+            self.login_error_var.set(str(error))
+            self.status_var.set("Inicio de sesión fallido.")
+            return
+        except Exception:
             self.login_error_var.set(
-                "Faltan credenciales de la aplicaci?n en .env (app_user / app_password)."
+                "No se pudo iniciar sesión. Verifica la conexión e intenta de nuevo."
             )
+            self.status_var.set("Inicio de sesión fallido.")
+            return
+        finally:
+            try:
+                self.btn_login.config(state=tk.NORMAL)
+            except Exception:
+                pass
+
+        if str(usuario_db.estado).strip().lower() not in {"active", "activo"}:
+            self.login_error_var.set("Tu cuenta está inhabilitada. Contacta al administrador.")
+            self.status_var.set("Inicio de sesión fallido.")
             return
 
-        if usuario == esperado_user and contrasena == esperado_pass:
-            self.user_name = usuario
-            self.user_var.set(f"Sesi?n iniciada\n{self.user_name}")
-            self.login_error_var.set("")
-            self.status_var.set(f"Bienvenido, {self.user_name}.")
-            self.show_app()
-        else:
-            self.login_error_var.set("Usuario o contrase?a incorrectos.")
-            self.status_var.set("Inicio de sesi?n fallido.")
+        self.user_name = usuario_db.username
+        rol = f" ({usuario_db.rol})" if usuario_db.rol else ""
+        self.user_var.set(f"Sesión iniciada\n{self.user_name}{rol}")
+        self.status_var.set(f"Bienvenido, {self.user_name}.")
+        self.show_app()
 
     def logout(self) -> None:
         if self._acciones_en_ejecucion():
             messagebox.showwarning(
-                "Proceso en ejecuci?n",
-                "Espera a que finalice el proceso actual antes de cerrar sesi?n.",
+                "Proceso en ejecución",
+                "Espera a que finalice el proceso actual antes de cerrar sesión.",
             )
             return
         self.user_name = ""
@@ -563,7 +582,7 @@ class EduSyncApp(tk.Tk):
     # ----------------------------- Acciones ----------------------------- #
     def _confirmar_reprobados(self) -> None:
         confirmado = messagebox.askyesno(
-            "Confirmar acci?n",
+            "Confirmar acción",
             MENSAJE_CONFIRMACION,
             icon=messagebox.WARNING,
             default=messagebox.NO,
@@ -572,18 +591,21 @@ class EduSyncApp(tk.Tk):
             self._iniciar_proceso(ReportadorReprobados(), "Registrando reprobados en SIMAT...")
 
     def _ejecutar_matriculas_masivas(self) -> None:
-        self._iniciar_proceso(MatriculadorMasivo(), "Ejecutando matr?culas masivas en SIMAT...")
+        self._iniciar_proceso(MatriculadorMasivo(), "Ejecutando matrículas masivas en SIMAT...")
 
     def _generar_reportes_simat(self) -> None:
         self._iniciar_proceso(GeneradorReportesSimat(), "Generando reportes SIMAT...")
 
     def _sincronizar_matriculas_sges(self) -> None:
-        self._iniciar_proceso(SincronizadorMatriculasSGES(), "Sincronizando matr?culas con SGES...")
+        self._iniciar_proceso(SincronizadorMatriculasSGES(), "Sincronizando matrículas con SGES...")
+
+    def _generar_consolidado_final(self) -> None:
+        self._iniciar_proceso(GeneradorConsolidadoFinal(), "Generando consolidado final desde SGES...")
 
     def _proximamente(self) -> None:
         messagebox.showinfo(
-            "Pr?ximamente",
-            "El m?dulo 'Generar cuadro de eficiencia interna' estar? disponible en una pr?xima fase.",
+            "Próximamente",
+            "El módulo 'Generar cuadro de eficiencia interna' estará disponible en una próxima fase.",
         )
 
     def _acciones_en_ejecucion(self) -> bool:
@@ -592,8 +614,8 @@ class EduSyncApp(tk.Tk):
     def _set_actions_state(self, enabled: bool) -> None:
         state = tk.NORMAL if enabled else tk.DISABLED
         for btn in self.action_buttons:
-            # No reactivar el bot?n "Pr?ximamente"
-            if btn.cget("text") == "Pr?ximamente":
+            # No reactivar el botón "Próximamente"
+            if btn.cget("text") == "Próximamente":
                 btn.config(state=tk.DISABLED)
                 continue
             btn.config(state=state)
@@ -611,7 +633,8 @@ class EduSyncApp(tk.Tk):
     def _ejecutar_proceso(self, proceso: object) -> None:
         try:
             proceso.ejecutar(esperar_enter=False)
-        except (Exception, SystemExit):
+        except (Exception, SystemExit) as error:
+            _registrar_error(error)
             self.after(0, self._mostrar_error)
         else:
             self.after(0, self._mostrar_exito)
@@ -620,7 +643,7 @@ class EduSyncApp(tk.Tk):
 
     def _mostrar_error(self) -> None:
         self.status_var.set("Ocurrió un error durante la ejecución.")
-        messagebox.showerror("Error", "Ops, algo sali? mal, intento de nuevo m?s tarde!")
+        messagebox.showerror("Error", "Ops, algo salió mal, intento de nuevo más tarde!")
 
     def _mostrar_exito(self) -> None:
         self.status_var.set("Proceso completado correctamente.")
@@ -630,7 +653,25 @@ class EduSyncApp(tk.Tk):
         self._set_actions_state(True)
 
 
-# Compatibilidad con c?digo existente
+def _registrar_error(error: BaseException) -> None:
+    """Guarda el detalle técnico del fallo para diagnosticar incidencias."""
+    try:
+        base = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else Path.cwd()
+        )
+        archivo = base / "edusync_errores.log"
+        with archivo.open("a", encoding="utf-8") as salida:
+            salida.write(f"\n[{datetime.now().isoformat(timespec='seconds')}]\n")
+            salida.write(
+                "".join(traceback.format_exception(type(error), error, error.__traceback__))
+            )
+    except Exception:
+        pass
+
+
+# Compatibilidad con código existente
 class InterfazReporte(EduSyncApp):
     """Alias de compatibilidad para la app principal."""
 

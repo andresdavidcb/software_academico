@@ -8,13 +8,13 @@ import re
 import sys
 from dataclasses import dataclass
 
-from dotenv import load_dotenv
 from selenium.common.exceptions import InvalidSessionIdException, TimeoutException, WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
+from simat.entorno import cargar_env
 from simat.sesion import aceptar_alerta_si_existe, abrir_navegador, hacer_clic, iniciar_sesion
 
 TIMEOUT = 30
@@ -57,7 +57,7 @@ class CredencialesSGES:
 
 def obtener_credenciales_sges() -> CredencialesSGES:
     """Carga URL y credenciales SGES desde `.env`."""
-    load_dotenv()
+    cargar_env()
     valores = {
         "SGES_URL": os.getenv("SGES_URL", "").strip(),
         "SGES_USUARIO_ADMIN": os.getenv("SGES_USUARIO_ADMIN", "").strip(),

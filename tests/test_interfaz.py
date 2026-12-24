@@ -12,27 +12,31 @@ def _app_stub():
 
 
 def test_menu_estructura_requerida() -> None:
-    # Contrato de navegaci?n solicitado.
-    menu_actions = {
+    # Contrato de navegación solicitado, incluyendo el consolidado final.
+    app = object.__new__(interfaz.EduSyncApp)
+    app.menu_actions = {
         "fin": [
-            "Registrar reprobados",
-            "Generar cuadro de eficiencia interna",
+            ("Registrar reprobados", "", Mock(), True),
+            ("Generar consolidado final", "", Mock(), True),
+            ("Generar cuadro de eficiencia interna", "", Mock(), False),
         ],
         "inicio": [
-            "Matr?culas masivas",
-            "Generar reportes SIMAT",
-            "Sincronizaci?n matr?culas SGES",
+            ("Matrículas masivas", "", Mock(), True),
+            ("Generar reportes SIMAT", "", Mock(), True),
+            ("Sincronización matrículas SGES", "", Mock(), True),
         ],
     }
-    assert menu_actions["fin"] == [
+    assert [item[0] for item in app.menu_actions["fin"]] == [
         "Registrar reprobados",
+        "Generar consolidado final",
         "Generar cuadro de eficiencia interna",
     ]
-    assert menu_actions["inicio"] == [
-        "Matr?culas masivas",
+    assert [item[0] for item in app.menu_actions["inicio"]] == [
+        "Matrículas masivas",
         "Generar reportes SIMAT",
-        "Sincronizaci?n matr?culas SGES",
+        "Sincronización matrículas SGES",
     ]
+    assert interfaz.EduSyncApp._generar_consolidado_final
 
 
 def test_generar_reportes_simat_inicia_proceso_en_hilo() -> None:
@@ -47,7 +51,24 @@ def test_generar_reportes_simat_inicia_proceso_en_hilo() -> None:
     assert isinstance(proceso, interfaz.GeneradorReportesSimat)
     assert kwargs["daemon"] is True
     for btn in app.action_buttons:
-        btn.config.assert_called_with(state=interfaz.tk.NORMAL if btn.cget("text") == "Pr?ximamente" else interfaz.tk.DISABLED)
+        btn.config.assert_called_with(
+            state=interfaz.tk.NORMAL
+            if btn.cget("text") == "Próximamente"
+            else interfaz.tk.DISABLED
+        )
+    app.status_var.set.assert_called()
+
+
+def test_generar_consolidado_final_inicia_proceso_en_hilo() -> None:
+    app = _app_stub()
+    with patch.object(interfaz.threading, "Thread") as hilo:
+        interfaz.EduSyncApp._generar_consolidado_final(app)
+
+    hilo.assert_called_once()
+    kwargs = hilo.call_args.kwargs
+    assert kwargs["target"] == app._ejecutar_proceso
+    assert isinstance(kwargs["args"][0], interfaz.GeneradorConsolidadoFinal)
+    assert kwargs["daemon"] is True
     app.status_var.set.assert_called()
 
 

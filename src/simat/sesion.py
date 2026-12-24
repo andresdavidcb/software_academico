@@ -15,15 +15,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.webdriver.chrome.options import Options as ChromeOptions
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
+from simat.entorno import cargar_env
 from simat.texto import normalizar
 
 TIMEOUT = 30
@@ -81,7 +82,7 @@ def obtener_credenciales() -> Credenciales:
 
     Lanza ``ValueError`` si falta alguna variable obligatoria.
     """
-    load_dotenv()
+    cargar_env()
 
     valores = {
         "SIMAT_URL": os.getenv("SIMAT_URL", "").strip(),
@@ -109,7 +110,7 @@ def abrir_navegador(
     Si se indica ``directorio_descarga``, configura Chrome para guardar
     archivos all? sin mostrar el di?logo de descarga.
     """
-    options = webdriver.ChromeOptions()
+    options = ChromeOptions()
     if directorio_descarga is not None:
         ruta = str(Path(directorio_descarga).resolve())
         Path(ruta).mkdir(parents=True, exist_ok=True)
