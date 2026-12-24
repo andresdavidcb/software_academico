@@ -22,8 +22,8 @@ dist/
 .coverage
 htmlcov/
 
-# Archivos temporales de Excel/LibreOffice
-consolidados/.~lock.*
+# Consolidados y archivos temporales de Excel/LibreOffice (datos locales)
+consolidados/
 
 # Editores / SO
 .idea/
