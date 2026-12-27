@@ -70,7 +70,7 @@ SELECTOR_CASILLAS = (
 
 @dataclass(frozen=True)
 class Credenciales:
-    """Datos de acceso al portal, normalmente leídos desde `.env`."""
+    """Datos de acceso al portal SIMAT."""
 
     url: str
     usuario: str
@@ -78,28 +78,41 @@ class Credenciales:
 
 
 def obtener_credenciales() -> Credenciales:
-    """Carga la URL y las credenciales desde `.env`.
+    """Carga URL y credenciales de SIMAT.
 
-    Lanza ``ValueError`` si falta alguna variable obligatoria.
+    Prioridad: configuraci?n local en ``modelo/edusync.db`` (contrase?a protegida
+    con DPAPI). Si no hay usuario/contrase?a configurados, cae al archivo ``.env``.
     """
     cargar_env()
+    url = os.getenv("SIMAT_URL", "").strip()
+    usuario = os.getenv("SIMAT_USUARIO", "").strip()
+    contrasena = os.getenv("SIMAT_CONTRASENA", "")
 
-    valores = {
-        "SIMAT_URL": os.getenv("SIMAT_URL", "").strip(),
-        "SIMAT_USUARIO": os.getenv("SIMAT_USUARIO", "").strip(),
-        "SIMAT_CONTRASENA": os.getenv("SIMAT_CONTRASENA", ""),
-    }
-    faltantes = [nombre for nombre, valor in valores.items() if not valor]
+    try:
+        from simat.configuracion import obtener_credenciales_portal
+
+        configuradas = obtener_credenciales_portal("SIMAT")
+        if (configuradas.usuario or "").strip() and configuradas.contrasena:
+            usuario = configuradas.usuario.strip()
+            contrasena = configuradas.contrasena
+    except Exception:
+        pass
+
+    faltantes = []
+    if not url:
+        faltantes.append("SIMAT_URL")
+    if not usuario:
+        faltantes.append("SIMAT_USUARIO (o Configuraci?n)")
+    if not contrasena:
+        faltantes.append("SIMAT_CONTRASENA (o Configuraci?n)")
     if faltantes:
         raise ValueError(
-            "Faltan variables en el archivo .env: " + ", ".join(faltantes)
+            "Faltan datos de configuraci?n de SIMAT: "
+            + ", ".join(faltantes)
+            + ". Config?ralos en la secci?n Configuraci?n o en el archivo .env."
         )
 
-    return Credenciales(
-        url=valores["SIMAT_URL"],
-        usuario=valores["SIMAT_USUARIO"],
-        contrasena=valores["SIMAT_CONTRASENA"],
-    )
+    return Credenciales(url=url, usuario=usuario, contrasena=contrasena)
 
 
 def abrir_navegador(

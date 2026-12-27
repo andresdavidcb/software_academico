@@ -33,3 +33,8 @@ Thumbs.db
 
 # Descargas/reportes generados
 reportes/
+
+# Base de datos local (configuraci?n/estado por cliente)
+modelo/edusync.db
+modelo/edusync.db-wal
+modelo/edusync.db-shm

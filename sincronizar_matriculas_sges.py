@@ -56,23 +56,42 @@ class CredencialesSGES:
 
 
 def obtener_credenciales_sges() -> CredencialesSGES:
-    """Carga URL y credenciales SGES desde `.env`."""
+    """Carga URL y credenciales SGES.
+
+    Prioridad: configuraci?n local en ``modelo/edusync.db`` (contrase?a protegida
+    con DPAPI). Si no hay usuario/contrase?a configurados, cae al archivo ``.env``.
+    """
     cargar_env()
-    valores = {
-        "SGES_URL": os.getenv("SGES_URL", "").strip(),
-        "SGES_USUARIO_ADMIN": os.getenv("SGES_USUARIO_ADMIN", "").strip(),
-        "SGES_CONTRASENA": os.getenv("SGES_CONTRASENA", ""),
-    }
-    faltantes = [nombre for nombre, valor in valores.items() if not valor]
+    url = os.getenv("SGES_URL", "").strip()
+    usuario = os.getenv("SGES_USUARIO_ADMIN", "").strip()
+    contrasena = os.getenv("SGES_CONTRASENA", "")
+
+    try:
+        from simat.configuracion import obtener_credenciales_portal
+
+        configuradas = obtener_credenciales_portal("SGES")
+        if (configuradas.url or "").strip():
+            url = configuradas.url.strip()
+        if (configuradas.usuario or "").strip() and configuradas.contrasena:
+            usuario = configuradas.usuario.strip()
+            contrasena = configuradas.contrasena
+    except Exception:
+        pass
+
+    faltantes = []
+    if not url:
+        faltantes.append("SGES_URL")
+    if not usuario:
+        faltantes.append("SGES_USUARIO_ADMIN (o Configuraci?n)")
+    if not contrasena:
+        faltantes.append("SGES_CONTRASENA (o Configuraci?n)")
     if faltantes:
         raise ValueError(
-            "Faltan variables en el archivo .env: " + ", ".join(faltantes)
+            "Faltan datos de configuraci?n de SGES: "
+            + ", ".join(faltantes)
+            + ". Config?ralos en la secci?n Configuraci?n o en el archivo .env."
         )
-    return CredencialesSGES(
-        url=valores["SGES_URL"],
-        usuario=valores["SGES_USUARIO_ADMIN"],
-        contrasena=valores["SGES_CONTRASENA"],
-    )
+    return CredencialesSGES(url=url, usuario=usuario, contrasena=contrasena)
 
 
 def obtener_anio_escolar_esperado(fecha: dt.date | None = None) -> int:

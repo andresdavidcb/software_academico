@@ -13,6 +13,13 @@ def test_obtener_credenciales_lee_y_limpia_el_entorno(
     monkeypatch.setenv("SIMAT_URL", " https://simat.test/ ")
     monkeypatch.setenv("SIMAT_USUARIO", " usuario ")
     monkeypatch.setenv("SIMAT_CONTRASENA", "secreta")
+    # Aislar de la BD local: sin credenciales guardadas debe usar .env.
+    from simat.configuracion import CredencialesPortal
+
+    monkeypatch.setattr(
+        "simat.configuracion.obtener_credenciales_portal",
+        lambda portal: CredencialesPortal(portal=portal, url="", usuario="", contrasena=""),
+    )
 
     assert obtener_credenciales() == Credenciales(
         url="https://simat.test/",
@@ -26,6 +33,12 @@ def test_obtener_credenciales_faltantes(
 ) -> None:
     for nombre in ("SIMAT_URL", "SIMAT_USUARIO", "SIMAT_CONTRASENA"):
         monkeypatch.setenv(nombre, "")
+    from simat.configuracion import CredencialesPortal
+
+    monkeypatch.setattr(
+        "simat.configuracion.obtener_credenciales_portal",
+        lambda portal: CredencialesPortal(portal=portal, url="", usuario="", contrasena=""),
+    )
 
     with pytest.raises(ValueError, match="SIMAT_URL"):
         obtener_credenciales()

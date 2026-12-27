@@ -16,6 +16,12 @@ from generar_reporte_simat import GeneradorReportesSimat
 from matriculas_masivas import MatriculadorMasivo
 from reportar_reprobados import ReportadorReprobados
 from simat.auth import AuthError, autenticar_usuario
+from simat.configuracion import (
+    guardar_configuracion,
+    guardar_credenciales_portal,
+    obtener_configuracion,
+    obtener_credenciales_portal,
+)
 from simat.entorno import cargar_env
 from simat.estado import formatear_fecha_estado, marcar_proceso_completado, obtener_estado_procesos
 from sincronizar_matriculas_sges import SincronizadorMatriculasSGES
@@ -178,13 +184,18 @@ class EduSyncApp(tk.Tk):
         self.menu_items = [
             MenuItem(
                 "fin",
-                "Finalización año escolar",
-                "Procesos de cierre y control del año lectivo.",
+                "Finalizaci?n a?o escolar",
+                "Procesos de cierre y control del a?o lectivo.",
             ),
             MenuItem(
                 "inicio",
-                "Inicio de año escolar",
-                "Procesos de preparación y sincronización del nuevo año.",
+                "Inicio de a?o escolar",
+                "Procesos de preparaci?n y sincronizaci?n del nuevo a?o.",
+            ),
+            MenuItem(
+                "config",
+                "Configuraci?n",
+                "Datos de la instituci?n y credenciales de los portales.",
             ),
         ]
         # (id, título, descripción, comando, habilitado)
@@ -585,15 +596,28 @@ class EduSyncApp(tk.Tk):
         self.action_buttons = []
 
         if key == "fin":
-            self.header_title.config(text="Finalización año escolar")
-            self.header_subtitle.config(text="Cierre académico y control de resultados del periodo.")
-            self.content_title.config(text="Procesos de finalización")
-            self.content_desc.config(text="Selecciona una acción para ejecutar el proceso correspondiente.")
-        else:
-            self.header_title.config(text="Inicio de año escolar")
-            self.header_subtitle.config(text="Preparación operativa y sincronización para el nuevo año lectivo.")
+            self.header_title.config(text="Finalizaci?n a?o escolar")
+            self.header_subtitle.config(text="Cierre acad?mico y control de resultados del periodo.")
+            self.content_title.config(text="Procesos de finalizaci?n")
+            self.content_desc.config(text="Selecciona una acci?n para ejecutar el proceso correspondiente.")
+        elif key == "inicio":
+            self.header_title.config(text="Inicio de a?o escolar")
+            self.header_subtitle.config(text="Preparaci?n operativa y sincronizaci?n para el nuevo a?o lectivo.")
             self.content_title.config(text="Procesos de inicio")
-            self.content_desc.config(text="Ejecuta matrículas, reportes y sincronización con las plataformas integradas.")
+            self.content_desc.config(text="Ejecuta matr?culas, reportes y sincronizaci?n con las plataformas integradas.")
+        else:
+            self.header_title.config(text="Configuraci?n")
+            self.header_subtitle.config(text="Administra los datos locales de la instituci?n y los accesos a portales.")
+            self.content_title.config(text="Configuraci?n de la instituci?n")
+            self.content_desc.config(
+                text=(
+                    "Estos datos se guardan localmente en modelo/edusync.db. "
+                    "Las contrase?as se protegen con DPAPI de Windows."
+                )
+            )
+            self._render_configuracion()
+            self.status_var.set(f"Secci?n activa: {self.header_title.cget('text')}")
+            return
 
         actions = self.menu_actions.get(key, [])
 
@@ -816,6 +840,237 @@ class EduSyncApp(tk.Tk):
             "Próximamente",
             "El módulo 'Generar cuadro de eficiencia interna' estará disponible en una próxima fase.",
         )
+
+    # ----------------------------- Configuraci?n ----------------------------- #
+    def _render_configuracion(self) -> None:
+        self.action_buttons = []
+        # Cargar valores actuales (BD primero; .env queda como respaldo en ejecuci?n)
+        try:
+            config = obtener_configuracion()
+        except Exception:
+            config = None
+        try:
+            cred_sges = obtener_credenciales_portal("SGES")
+        except Exception:
+            cred_sges = None
+        try:
+            cred_simat = obtener_credenciales_portal("SIMAT")
+        except Exception:
+            cred_simat = None
+
+        nombre_actual = (config.nombre if config else "") or ""
+
+        # Contenedor con scroll para pantallas peque?as
+        outer = tk.Frame(self.actions_frame, bg=self.colors["card"])
+        outer.pack(fill="both", expand=True, anchor="nw")
+        canvas = tk.Canvas(outer, bg=self.colors["card"], highlightthickness=0, bd=0)
+        scrollbar = tk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        contenedor = tk.Frame(canvas, bg=self.colors["card"])
+        contenedor.bind(
+            "<Configure>",
+            lambda _e: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        ventana = canvas.create_window((0, 0), window=contenedor, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        canvas.bind(
+            "<Configure>",
+            lambda e: canvas.itemconfigure(ventana, width=e.width),
+        )
+        def _wheel(event):
+            try:
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            except Exception:
+                pass
+        canvas.bind_all("<MouseWheel>", _wheel)
+
+        def seccion(parent, titulo, descripcion):
+            marco = tk.Frame(
+                parent,
+                bg=self.colors["card_soft"],
+                highlightthickness=1,
+                highlightbackground=self.colors["border"],
+                padx=18,
+                pady=14,
+            )
+            marco.pack(fill="x", pady=(0, 12))
+            tk.Label(
+                marco,
+                text=titulo,
+                bg=self.colors["card_soft"],
+                fg=self.colors["text"],
+                font=("Segoe UI", 12, "bold"),
+            ).pack(anchor="w")
+            tk.Label(
+                marco,
+                text=descripcion,
+                bg=self.colors["card_soft"],
+                fg=self.colors["muted"],
+                font=("Segoe UI", 9),
+                wraplength=760,
+                justify="left",
+            ).pack(anchor="w", pady=(2, 10))
+            cuerpo = tk.Frame(marco, bg=self.colors["card_soft"])
+            cuerpo.pack(fill="x")
+            return cuerpo
+
+        def campo(parent, etiqueta, valor="", show=None, fila=0, columna=0, ancho=38):
+            tk.Label(
+                parent,
+                text=etiqueta,
+                bg=self.colors["card_soft"],
+                fg=self.colors["text"],
+                font=("Segoe UI", 9, "bold"),
+            ).grid(row=fila * 2, column=columna, sticky="w", padx=(0, 16), pady=(0, 4))
+            entrada = tk.Entry(
+                parent,
+                font=("Segoe UI", 10),
+                relief="flat",
+                bd=0,
+                bg=self.colors["white"],
+                fg=self.colors["text"],
+                insertbackground=self.colors["text"],
+                highlightthickness=1,
+                highlightbackground=self.colors["border"],
+                show=show or "",
+                width=ancho,
+            )
+            entrada.grid(row=fila * 2 + 1, column=columna, sticky="ew", padx=(0, 16), pady=(0, 8))
+            if valor:
+                entrada.insert(0, valor)
+            return entrada
+
+        # Instituci?n
+        cuerpo_inst = seccion(
+            contenedor,
+            "Datos de la instituci?n",
+            "Nombre de la instituci?n. Este dato se usa de forma local en este equipo.",
+        )
+        cuerpo_inst.grid_columnconfigure(0, weight=1)
+        self.cfg_nombre_institucion = campo(
+            cuerpo_inst, "Nombre de la instituci?n", valor=nombre_actual, fila=0, columna=0, ancho=60
+        )
+
+        # SGES
+        cuerpo_sges = seccion(
+            contenedor,
+            "Credenciales SGES",
+            "URL, usuario y contrase?a para acceder al portal SGES. La contrase?a se almacena protegida con DPAPI.",
+        )
+        cuerpo_sges.grid_columnconfigure(0, weight=1)
+        cuerpo_sges.grid_columnconfigure(1, weight=1)
+        url_sges = ((cred_sges.url if cred_sges else "") or "").strip() or os.getenv("SGES_URL", "").strip()
+        self.cfg_sges_url = campo(
+            cuerpo_sges,
+            "URL SGES",
+            valor=url_sges,
+            fila=0,
+            columna=0,
+            ancho=60,
+        )
+        self.cfg_sges_usuario = campo(
+            cuerpo_sges,
+            "Usuario SGES",
+            valor=(cred_sges.usuario if cred_sges else "") or "",
+            fila=1,
+            columna=0,
+        )
+        self.cfg_sges_contrasena = campo(
+            cuerpo_sges,
+            "Contrase?a SGES",
+            valor=(cred_sges.contrasena if cred_sges else "") or "",
+            show="*",
+            fila=1,
+            columna=1,
+        )
+
+        # SIMAT
+        cuerpo_simat = seccion(
+            contenedor,
+            "Credenciales SIMAT",
+            "Usuario y contrase?a para acceder al portal SIMAT. La contrase?a se almacena protegida con DPAPI.",
+        )
+        cuerpo_simat.grid_columnconfigure(0, weight=1)
+        cuerpo_simat.grid_columnconfigure(1, weight=1)
+        self.cfg_simat_usuario = campo(
+            cuerpo_simat,
+            "Usuario SIMAT",
+            valor=(cred_simat.usuario if cred_simat else "") or "",
+            fila=0,
+            columna=0,
+        )
+        self.cfg_simat_contrasena = campo(
+            cuerpo_simat,
+            "Contrase?a SIMAT",
+            valor=(cred_simat.contrasena if cred_simat else "") or "",
+            show="*",
+            fila=0,
+            columna=1,
+        )
+
+        # Acciones
+        acciones = tk.Frame(contenedor, bg=self.colors["card"])
+        acciones.pack(fill="x", pady=(6, 0))
+
+        self.btn_guardar_config = tk.Button(
+            acciones,
+            text="Guardar configuraci?n",
+            command=self._guardar_configuracion,
+            bg=self.colors["primary"],
+            fg=self.colors["white"],
+            activebackground=self.colors["primary_hover"],
+            activeforeground=self.colors["white"],
+            relief="flat",
+            bd=0,
+            padx=16,
+            pady=10,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+        )
+        self.btn_guardar_config.pack(side="left")
+        self.action_buttons.append(self.btn_guardar_config)
+
+        tk.Label(
+            acciones,
+            text="La URL de SIMAT se toma del archivo .env (SIMAT_URL). La URL de SGES se puede guardar aqu?.",
+            bg=self.colors["card"],
+            fg=self.colors["muted"],
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(14, 0))
+
+        self.config_msg_var = tk.StringVar(value="")
+        tk.Label(
+            contenedor,
+            textvariable=self.config_msg_var,
+            bg=self.colors["card"],
+            fg=self.colors["success"],
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w", pady=(10, 0))
+
+    def _guardar_configuracion(self) -> None:
+        try:
+            nombre = (self.cfg_nombre_institucion.get() or "").strip()
+            guardar_configuracion(nombre_institucion=nombre)
+            guardar_credenciales_portal(
+                "SGES",
+                url=self.cfg_sges_url.get() or "",
+                usuario=self.cfg_sges_usuario.get() or "",
+                contrasena=self.cfg_sges_contrasena.get() or "",
+            )
+            guardar_credenciales_portal(
+                "SIMAT",
+                usuario=self.cfg_simat_usuario.get() or "",
+                contrasena=self.cfg_simat_contrasena.get() or "",
+            )
+        except Exception as error:
+            _registrar_error(error)
+            messagebox.showerror("Error", "No se pudo guardar la configuraci?n. Intenta de nuevo.")
+            return
+        self.status_var.set("Configuraci?n guardada correctamente.")
+        if hasattr(self, "config_msg_var"):
+            self.config_msg_var.set("? Configuraci?n guardada en modelo/edusync.db")
+        messagebox.showinfo("Configuraci?n guardada", "La configuraci?n se guard? correctamente.")
 
     def _acciones_en_ejecucion(self) -> bool:
         return any(str(btn.cget("state")) == tk.DISABLED for btn in self.action_buttons)

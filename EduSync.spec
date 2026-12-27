@@ -9,6 +9,8 @@ a = Analysis(
     hiddenimports=[
         'simat',
         'simat.auth',
+        'simat.configuracion',
+        'simat.estado',
         'simat.sesion',
         'simat.proceso',
         'simat.texto',
@@ -24,6 +26,7 @@ a = Analysis(
         'selenium.webdriver.common.service',
         'psycopg',
         'psycopg.pq',
+        'openpyxl',
     ],
     hookspath=[],
     hooksconfig={},

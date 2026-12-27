@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from openpyxl import Workbook, load_workbook
 from selenium.common.exceptions import InvalidSessionIdException
 
 import consolidados_sges as modulo
@@ -14,6 +15,13 @@ def test_obtener_credenciales_sges_para_consolidado(
     monkeypatch.setenv("SGES_URL", " https://sges.test/ ")
     monkeypatch.setenv("SGES_USUARIO_ADMIN", " admin ")
     monkeypatch.setenv("SGES_CONTRASENA", "secreta")
+    # Aislar de la BD local.
+    from simat.configuracion import CredencialesPortal
+
+    monkeypatch.setattr(
+        "simat.configuracion.obtener_credenciales_portal",
+        lambda portal: CredencialesPortal(portal=portal, url="", usuario="", contrasena=""),
+    )
 
     assert modulo.obtener_credenciales_sges() == CredencialesSGES(
         url="https://sges.test/", usuario="admin", contrasena="secreta"
@@ -46,6 +54,7 @@ def test_ejecutar_robot_reutiliza_iniciar_sesion_sges(tmp_path: Path) -> None:
         patch.object(modulo, "ir_a_pestana_academico") as pestana,
         patch.object(modulo, "descargar_columna_final", return_value=2) as descargas,
         patch.object(modulo, "esperar_descargas_finalizadas"),
+        patch.object(modulo, "generar_estudiantes_consolidado") as generar,
     ):
         total = modulo.ejecutar_robot(str(tmp_path), credenciales)
 
@@ -57,6 +66,7 @@ def test_ejecutar_robot_reutiliza_iniciar_sesion_sges(tmp_path: Path) -> None:
     assert descargas.call_args.args == (driver, str(tmp_path))
     assert descargas.call_args.kwargs["limpiar_antes"] is False
     assert callable(descargas.call_args.kwargs["reconectar"])
+    generar.assert_called_once_with(str(tmp_path))
     driver.quit.assert_called_once()
 
 
@@ -214,3 +224,83 @@ def test_consultar_nombre_descarga_lee_content_disposition() -> None:
     peticion = urlopen.call_args.args[0]
     assert peticion.get_method() == "HEAD"
     assert peticion.get_header("Cookie") == "PHPSESSID=abc"
+
+
+def _crear_planilla(
+    ruta: Path, grupo: str, estudiantes: list[tuple[object, str, str]]
+) -> None:
+    """Crea una planilla con la estructura de los reportes de SGES."""
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = grupo
+    hoja.append(("INSTITUCIÓN EDUCATIVA DIVINO NIÑO",))
+    hoja.append(("PERIODO:", "FINAL"))
+    hoja.append(("GRUPO:", grupo))
+    hoja.append(("SEDE:", "Sede de prueba"))
+    hoja.append(("AÑO LECTIVO:", 2026))
+    hoja.append((f"PLANILLA CONDENSADA DE NOTAS GRUPO {grupo}",))
+    hoja.append(())
+    encabezado = ["Identificación", "Estudiante", "Sexo"] + ["Materia"] * 12 + [
+        "Situación Académica"
+    ]
+    hoja.append(tuple(encabezado))
+    for identificacion, nombre, situacion in estudiantes:
+        fila = [identificacion, nombre, "F"] + [4.0] * 12 + [situacion]
+        hoja.append(tuple(fila))
+    hoja.append(())
+    hoja.append(("PLANILLA CONDENSADA DE INASISTENCIAS",))
+    hoja.append(("Identificación", "Estudiante"))
+    hoja.append((1234567890, "IGNORADO DE INASISTENCIAS"))
+    libro.save(ruta)
+
+
+def test_generar_estudiantes_consolidado_desde_planillas(tmp_path: Path) -> None:
+    _crear_planilla(
+        tmp_path / "Notas_grupo_0-ALM.xlsx",
+        "0-ALM",
+        [(1068826206.0, "DIAZ NEGRETE LUIS ÁNGEL", "Promovido")],
+    )
+    _crear_planilla(
+        tmp_path / "Notas_grupo_3-R3.xlsx",
+        "3-R3",
+        [
+            ("No se obtuvieron resultados", "AVILA BAQUERO ANA TIVIDAD", "Retirado"),
+            (1013365409, "SOTELO CASTELLANO PAULINA", "Trasladado"),
+        ],
+    )
+    _crear_planilla(
+        tmp_path / "Notas_grupo_10-DIV.xlsx",
+        "10-DIV",
+        [(1138081143, "ALVAREZ GUTIERREZ YARLEIDIS PATRICIA", "Reprobado")],
+    )
+
+    salida = modulo.generar_estudiantes_consolidado(tmp_path)
+
+    assert salida.name == "Estudiantes_Consolidado_Final.xlsx"
+    libro = load_workbook(salida, read_only=True, data_only=True)
+    assert libro.sheetnames == ["Estudiantes"]
+    filas = list(libro.active.iter_rows(values_only=True))
+    libro.close()
+
+    assert filas[0] == modulo.ENCABEZADO_CONSOLIDADO
+    # Orden alfabético de los nombres de planilla, igual al consolidado original.
+    assert filas[1:] == [
+        ("1068826206", "DIAZ NEGRETE LUIS ÁNGEL", "preescolar", "0", "0-ALM", "ALM", "Promovido"),
+        ("1138081143", "ALVAREZ GUTIERREZ YARLEIDIS PATRICIA", "media", "10", "10-DIV", "DIV", "Reprobado"),
+        ("No se obtuvieron resultados", "AVILA BAQUERO ANA TIVIDAD", "primaria", "3", "3-R3", "R3", "Retirado"),
+        ("1013365409", "SOTELO CASTELLANO PAULINA", "primaria", "3", "3-R3", "R3", "Trasladado"),
+    ]
+
+
+def test_generar_estudiantes_consolidado_sin_planillas_falla(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        modulo.generar_estudiantes_consolidado(tmp_path)
+
+
+def test_nivel_por_grado() -> None:
+    assert modulo._nivel_por_grado("0") == "preescolar"
+    assert modulo._nivel_por_grado("PRE") == "preescolar"
+    assert modulo._nivel_por_grado("JDN") == "preescolar"
+    assert modulo._nivel_por_grado("5") == "primaria"
+    assert modulo._nivel_por_grado("9") == "secundaria"
+    assert modulo._nivel_por_grado("11") == "media"

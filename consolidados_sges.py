@@ -11,12 +11,14 @@ import os
 import shutil
 import sys
 import time
+import unicodedata
 from collections.abc import Callable
 from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urljoin
 from urllib.request import Request, urlopen
 
+from openpyxl import Workbook, load_workbook
 from selenium.common.exceptions import (
     InvalidSessionIdException,
     StaleElementReferenceException,
@@ -45,6 +47,20 @@ SELECTOR_ENLACE_COLUMNA_FINAL = (
     "table tr td a[href*='index.php?reporte=13']",
 )
 EXTENSIONES_DESCARGA = {".xlsx", ".xls", ".csv", ".zip", ".pdf", ".txt"}
+
+# Consolidado final generado a partir de las planillas descargadas de SGES.
+ARCHIVO_CONSOLIDADO = "Estudiantes_Consolidado_Final.xlsx"
+HOJA_CONSOLIDADO = "Estudiantes"
+PREFIJO_NOTAS = "Notas_grupo_"
+ENCABEZADO_CONSOLIDADO = (
+    "Identificación",
+    "Estudiante",
+    "Nivel",
+    "Grado",
+    "Grupo",
+    "Sede",
+    "Situación Académica",
+)
 
 
 def obtener_carpeta_descarga() -> str:
@@ -312,6 +328,179 @@ def descargar_columna_final(
     return descargas
 
 
+def _normalizar_texto(valor: object) -> str:
+    """Pasa el texto a minúsculas, sin tildes y con espacios simples."""
+    if valor is None:
+        return ""
+    limpio = " ".join(str(valor).split())
+    return "".join(
+        caracter
+        for caracter in unicodedata.normalize("NFD", limpio.lower())
+        if unicodedata.category(caracter) != "Mn"
+    )
+
+
+def _texto_identificacion(valor: object) -> str:
+    """Convierte una celda de identificación en documento sin decimales."""
+    if valor is None:
+        return ""
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    return str(valor).strip()
+
+
+def _nivel_por_grado(grado: str) -> str:
+    """Deduce el nivel académico a partir del prefijo del grupo."""
+    if grado in {"0", "PRE", "JDN"}:
+        return "preescolar"
+    if grado.isdigit():
+        numero = int(grado)
+        if 1 <= numero <= 5:
+            return "primaria"
+        if 6 <= numero <= 9:
+            return "secundaria"
+        if 10 <= numero <= 11:
+            return "media"
+    return ""
+
+
+def _leer_planilla_grupo(
+    ruta: str | Path,
+) -> list[tuple[str, str, str, str, str, str, str]]:
+    """Extrae los estudiantes de una planilla ``Notas_grupo_*.xlsx``.
+
+    Lee únicamente la primera tabla ("PLANILLA CONDENSADA DE NOTAS"),
+    deteniéndose antes de la sección de inasistencias. Devuelve filas con
+    el mismo orden de ``ENCABEZADO_CONSOLIDADO``.
+    """
+    libro = load_workbook(ruta, read_only=True, data_only=True)
+    try:
+        filas = list(libro.active.iter_rows(values_only=True))
+    finally:
+        libro.close()
+
+    grupo = ""
+    for fila in filas[:8]:
+        for posicion, celda in enumerate(fila):
+            if celda and _normalizar_texto(celda).rstrip(":") == "grupo":
+                if posicion + 1 < len(fila) and fila[posicion + 1]:
+                    grupo = str(fila[posicion + 1]).strip()
+                break
+        if grupo:
+            break
+
+    encabezado: dict[str, int] | None = None
+    fila_encabezado = -1
+    for posicion, fila in enumerate(filas):
+        normalizado = [_normalizar_texto(celda) for celda in fila]
+        if (
+            _normalizar_texto("Identificación") in normalizado
+            and _normalizar_texto("Situación Académica") in normalizado
+        ):
+            encabezado = {
+                nombre: indice
+                for indice, nombre in enumerate(normalizado)
+                if nombre
+            }
+            fila_encabezado = posicion
+            break
+
+    if encabezado is None:
+        return []
+
+    indice_id = encabezado[_normalizar_texto("Identificación")]
+    indice_nombre = encabezado.get(_normalizar_texto("Estudiante"))
+    indice_situacion = encabezado[_normalizar_texto("Situación Académica")]
+
+    if "-" in grupo:
+        grado, sede = grupo.split("-", 1)
+    else:
+        grado, sede = grupo, ""
+    nivel = _nivel_por_grado(grado)
+
+    estudiantes: list[tuple[str, str, str, str, str, str, str]] = []
+    for fila in filas[fila_encabezado + 1 :]:
+        if not any(celda is not None and str(celda).strip() for celda in fila):
+            break
+        if "PLANILLA" in str(fila[0] or "").upper():
+            break
+
+        identificacion = _texto_identificacion(
+            fila[indice_id] if indice_id < len(fila) else None
+        )
+        nombre = (
+            str(fila[indice_nombre] or "").strip()
+            if indice_nombre is not None and indice_nombre < len(fila)
+            else ""
+        )
+        # Algunas planillas sin resultados dejan "No se obtuvieron resultados"
+        # en la columna de identificación y el nombre del estudiante en la siguiente.
+        if "No se obtuvieron" in identificacion and not nombre:
+            continue
+        if not identificacion and not nombre:
+            break
+
+        situacion = (
+            str(fila[indice_situacion] or "").strip()
+            if indice_situacion < len(fila)
+            else ""
+        )
+        estudiantes.append(
+            (identificacion, nombre, nivel, grado, grupo, sede, situacion)
+        )
+    return estudiantes
+
+
+def generar_estudiantes_consolidado(
+    carpeta_descarga: str | Path,
+    archivo_salida: str | Path | None = None,
+) -> Path:
+    """Genera ``Estudiantes_Consolidado_Final.xlsx`` desde las planillas descargadas.
+
+    Toma todos los archivos ``Notas_grupo_*.xlsx`` presentes en la carpeta,
+    de modo que funciona tanto tras una descarga completa como al reanudar
+    una interrumpida. Devuelve la ruta del archivo generado.
+    """
+    carpeta = Path(carpeta_descarga)
+    salida = Path(archivo_salida) if archivo_salida else carpeta / ARCHIVO_CONSOLIDADO
+    planillas = sorted(
+        ruta
+        for ruta in carpeta.glob(f"{PREFIJO_NOTAS}*.xlsx")
+        if not ruta.name.startswith("~$")
+    )
+    if not planillas:
+        raise FileNotFoundError(
+            f"No se encontraron planillas '{PREFIJO_NOTAS}*.xlsx' en {carpeta}."
+        )
+
+    filas: list[tuple[str, str, str, str, str, str, str]] = []
+    vistos: set[str] = set()
+    for planilla in planillas:
+        for registro in _leer_planilla_grupo(planilla):
+            identificacion = registro[0]
+            if identificacion.isdigit() or (
+                identificacion and all(caracter.isdigit() for caracter in identificacion)
+            ):
+                if identificacion in vistos:
+                    continue
+                vistos.add(identificacion)
+            filas.append(registro)
+
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = HOJA_CONSOLIDADO
+    hoja.append(ENCABEZADO_CONSOLIDADO)
+    for registro in filas:
+        hoja.append(registro)
+    salida.parent.mkdir(parents=True, exist_ok=True)
+    libro.save(salida)
+    print(
+        f"[consolidados_sges] Generado '{salida.name}' con "
+        f"{len(filas)} estudiantes desde {len(planillas)} planillas."
+    )
+    return salida
+
+
 def _abrir_sesion_sges(
     carpeta: str, credenciales: CredencialesSGES
 ) -> WebDriver | None:
@@ -365,6 +554,7 @@ def ejecutar_robot(
             driver, carpeta, limpiar_antes=limpiar_antes, reconectar=reconectar
         )
         esperar_descargas_finalizadas(carpeta)
+        generar_estudiantes_consolidado(carpeta)
         print(
             f"[consolidados_sges] Descargas completadas: "
             f"{total_descargas} en '{carpeta}'."

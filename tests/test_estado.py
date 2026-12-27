@@ -2,8 +2,13 @@ from simat import estado
 
 
 def test_marcar_y_obtener_estado(monkeypatch, tmp_path):
+    # La fuente de verdad ahora es modelo/edusync.db (SQLite).
+    monkeypatch.setenv("EDUSYNC_MODELO_DIR", str(tmp_path / "modelo"))
     monkeypatch.setenv("EDUSYNC_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(estado, "cargar_env", lambda: None)
+    # Asegura que la configuraci?n use el mismo directorio temporal.
+    from simat import configuracion
+    monkeypatch.setattr(configuracion, "cargar_env", lambda: None)
 
     assert estado.obtener_estado_procesos("andrew") == {}
 
