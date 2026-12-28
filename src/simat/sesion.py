@@ -80,8 +80,8 @@ class Credenciales:
 def obtener_credenciales() -> Credenciales:
     """Carga URL y credenciales de SIMAT.
 
-    Prioridad: configuraci?n local en ``modelo/edusync.db`` (contrase?a protegida
-    con DPAPI). Si no hay usuario/contrase?a configurados, cae al archivo ``.env``.
+    Prioridad: configuración local en ``modelo/edusync.db`` (contraseña protegida
+    con DPAPI). Si no hay usuario/contraseña configurados, cae al archivo ``.env``.
     """
     cargar_env()
     url = os.getenv("SIMAT_URL", "").strip()
@@ -102,14 +102,14 @@ def obtener_credenciales() -> Credenciales:
     if not url:
         faltantes.append("SIMAT_URL")
     if not usuario:
-        faltantes.append("SIMAT_USUARIO (o Configuraci?n)")
+        faltantes.append("SIMAT_USUARIO (o Configuración)")
     if not contrasena:
-        faltantes.append("SIMAT_CONTRASENA (o Configuraci?n)")
+        faltantes.append("SIMAT_CONTRASENA (o Configuración)")
     if faltantes:
         raise ValueError(
-            "Faltan datos de configuraci?n de SIMAT: "
+            "Faltan datos de configuración de SIMAT: "
             + ", ".join(faltantes)
-            + ". Config?ralos en la secci?n Configuraci?n o en el archivo .env."
+            + ". Configúralos en la sección Configuración o en el archivo .env."
         )
 
     return Credenciales(url=url, usuario=usuario, contrasena=contrasena)
@@ -121,7 +121,7 @@ def abrir_navegador(
     """Abre Chrome y traduce el error si el driver no puede iniciarse.
 
     Si se indica ``directorio_descarga``, configura Chrome para guardar
-    archivos all? sin mostrar el di?logo de descarga.
+    archivos allí sin mostrar el diálogo de descarga.
     """
     options = ChromeOptions()
     if directorio_descarga is not None:

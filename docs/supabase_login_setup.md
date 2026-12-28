@@ -1,7 +1,7 @@
-# Configuraci?n Supabase (login de la app EduSync)
+# Configuración Supabase (login de la app EduSync)
 
 1. Crea un proyecto en Supabase.
-2. En Supabase > Project Settings > Database, copia la conexi?n (URI).
+2. En Supabase > Project Settings > Database, copia la conexión (URI).
 3. En tu `.env` agrega:
 
 ```env
@@ -28,9 +28,9 @@ set password = excluded.password,
     user_state = excluded.user_state;
 ```
 
-> La app verifica: usuario + contrase?a correctos y `user_state = 'active'`.
+> La app verifica: usuario + contraseña correctos y `user_state = 'active'`.
 
-5. Genera el hash de contrase?a localmente (no guardes texto plano):
+5. Genera el hash de contraseña localmente (no guardes texto plano):
 
 ```powershell
 .\.venv\Scripts\python.exe -c "from simat.auth import hash_password; print(hash_password('TU_PASSWORD'))"
@@ -38,7 +38,7 @@ set password = excluded.password,
 
 ## Suspender / reactivar usuarios (control superadministrador)
 
-- Suspender (no podr? ingresar):
+- Suspender (no podrá ingresar):
 ```sql
 update public.users
 set user_state = 'inactive'
@@ -52,9 +52,9 @@ set user_state = 'active'
 where name = 'usuario_demo';
 ```
 
-## Recomendaci?n de control
+## Recomendación de control
 Para esta fase es suficiente con:
 - `user_state` (`active` / `inactive` o `inhabilitado`) para cortar acceso por no pago/incumplimiento.
 - `due_date` para controlar vencimiento de pago (puedes automatizar bloqueo en una fase siguiente).
 
-Opcional (siguiente fase): rol superadmin, auditor?a de accesos y panel admin dentro de la app.
+Opcional (siguiente fase): rol superadmin, auditoría de accesos y panel admin dentro de la app.

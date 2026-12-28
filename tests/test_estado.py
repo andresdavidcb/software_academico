@@ -6,7 +6,7 @@ def test_marcar_y_obtener_estado(monkeypatch, tmp_path):
     monkeypatch.setenv("EDUSYNC_MODELO_DIR", str(tmp_path / "modelo"))
     monkeypatch.setenv("EDUSYNC_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(estado, "cargar_env", lambda: None)
-    # Asegura que la configuraci?n use el mismo directorio temporal.
+    # Asegura que la configuración use el mismo directorio temporal.
     from simat import configuracion
     monkeypatch.setattr(configuracion, "cargar_env", lambda: None)
 

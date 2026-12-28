@@ -12,10 +12,27 @@ from sincronizar_matriculas_sges import CredencialesSGES
 def test_obtener_credenciales_sges_para_consolidado(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("SGES_URL", " https://sges.test/ ")
-    monkeypatch.setenv("SGES_USUARIO_ADMIN", " admin ")
-    monkeypatch.setenv("SGES_CONTRASENA", "secreta")
-    # Aislar de la BD local.
+    # Las credenciales SGES se leen de la configuración local (BD), no del .env.
+    from simat.configuracion import CredencialesPortal
+
+    monkeypatch.setattr(
+        "simat.configuracion.obtener_credenciales_portal",
+        lambda portal: CredencialesPortal(
+            portal=portal,
+            url=" https://sges.test/ ",
+            usuario=" admin ",
+            contrasena="secreta",
+        ),
+    )
+
+    assert modulo.obtener_credenciales_sges() == CredencialesSGES(
+        url="https://sges.test/", usuario="admin", contrasena="secreta"
+    )
+
+
+def test_obtener_credenciales_sges_faltantes_muestra_configuracion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from simat.configuracion import CredencialesPortal
 
     monkeypatch.setattr(
@@ -23,9 +40,8 @@ def test_obtener_credenciales_sges_para_consolidado(
         lambda portal: CredencialesPortal(portal=portal, url="", usuario="", contrasena=""),
     )
 
-    assert modulo.obtener_credenciales_sges() == CredencialesSGES(
-        url="https://sges.test/", usuario="admin", contrasena="secreta"
-    )
+    with pytest.raises(ValueError, match="Configuraci"):
+        modulo.obtener_credenciales_sges()
 
 
 def test_esperar_descarga_devuelve_archivo_completo_sin_espera_fija(

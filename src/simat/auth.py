@@ -194,7 +194,7 @@ def _autenticar_usuario_db(username: str, password: str) -> UsuarioApp:
 
     fila = None
     esquema = None
-    ultimo_error = None
+    errores_consulta: dict[str, Exception] = {}
     try:
         with _conexion() as conn:
             with conn.cursor() as cur:
@@ -207,7 +207,12 @@ def _autenticar_usuario_db(username: str, password: str) -> UsuarioApp:
                             break
                     except Exception as e:
                         # Si la tabla no existe, probar siguiente esquema.
-                        ultimo_error = e
+                        tabla_ref = (
+                            f"public.{tabla}"
+                            if nombre_esquema == "name_password_user_state"
+                            else "public.app_usuarios"
+                        )
+                        errores_consulta[tabla_ref] = e
                         conn.rollback()
                         continue
     except AuthError:
@@ -215,8 +220,16 @@ def _autenticar_usuario_db(username: str, password: str) -> UsuarioApp:
     except Exception as error:
         raise AuthError(f"No se pudo conectar con la base de datos: {error}") from error
 
-    if fila is None and ultimo_error is not None and esquema is None:
-        raise AuthError(f"No se pudo consultar la tabla de usuarios: {ultimo_error}")
+    if fila is None and errores_consulta and esquema is None:
+        primaria = f"public.{tabla}"
+        if primaria in errores_consulta:
+            detalle = errores_consulta[primaria]
+        else:
+            primera_tabla, detalle = next(iter(errores_consulta.items()))
+        raise AuthError(
+            f"No se pudo consultar la tabla '{primaria}' de la base de datos "
+            f"(revisa SUPABASE_USERS_TABLE): {detalle}"
+        ) from detalle
 
     if not fila:
         raise AuthError("Usuario o contraseña incorrectos.")

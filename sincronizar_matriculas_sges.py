@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
 import re
 import sys
 from dataclasses import dataclass
@@ -14,7 +13,6 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
-from simat.entorno import cargar_env
 from simat.sesion import aceptar_alerta_si_existe, abrir_navegador, hacer_clic, iniciar_sesion
 
 TIMEOUT = 30
@@ -48,7 +46,7 @@ XPATH_BOTON_ENVIAR_ANIO = (
 
 @dataclass(frozen=True)
 class CredencialesSGES:
-    """Datos de acceso al portal SGES, le?dos desde `.env`."""
+    """Datos de acceso al portal SGES (configuración local en BD)."""
 
     url: str
     usuario: str
@@ -56,79 +54,69 @@ class CredencialesSGES:
 
 
 def obtener_credenciales_sges() -> CredencialesSGES:
-    """Carga URL y credenciales SGES.
+    """Carga URL y credenciales de SGES desde la configuración local (BD).
 
-    Prioridad: configuraci?n local en ``modelo/edusync.db`` (contrase?a protegida
-    con DPAPI). Si no hay usuario/contrase?a configurados, cae al archivo ``.env``.
+    La configuración se almacena en ``modelo/edusync.db``; la contraseña se
+    protege con DPAPI. Si la BD/tablas no existen, se crean automáticamente.
     """
-    cargar_env()
-    url = os.getenv("SGES_URL", "").strip()
-    usuario = os.getenv("SGES_USUARIO_ADMIN", "").strip()
-    contrasena = os.getenv("SGES_CONTRASENA", "")
+    from simat.configuracion import obtener_credenciales_portal
 
-    try:
-        from simat.configuracion import obtener_credenciales_portal
-
-        configuradas = obtener_credenciales_portal("SGES")
-        if (configuradas.url or "").strip():
-            url = configuradas.url.strip()
-        if (configuradas.usuario or "").strip() and configuradas.contrasena:
-            usuario = configuradas.usuario.strip()
-            contrasena = configuradas.contrasena
-    except Exception:
-        pass
+    configuradas = obtener_credenciales_portal("SGES")
+    url = (configuradas.url or "").strip()
+    usuario = (configuradas.usuario or "").strip()
+    contrasena = configuradas.contrasena or ""
 
     faltantes = []
     if not url:
-        faltantes.append("SGES_URL")
+        faltantes.append("URL SGES")
     if not usuario:
-        faltantes.append("SGES_USUARIO_ADMIN (o Configuraci?n)")
+        faltantes.append("Usuario SGES")
     if not contrasena:
-        faltantes.append("SGES_CONTRASENA (o Configuraci?n)")
+        faltantes.append("Contraseña SGES")
     if faltantes:
         raise ValueError(
-            "Faltan datos de configuraci?n de SGES: "
+            "Faltan datos de configuración de SGES: "
             + ", ".join(faltantes)
-            + ". Config?ralos en la secci?n Configuraci?n o en el archivo .env."
+            + ". Configúralos en la sección Configuración de EduSync."
         )
     return CredencialesSGES(url=url, usuario=usuario, contrasena=contrasena)
 
 
 def obtener_anio_escolar_esperado(fecha: dt.date | None = None) -> int:
-    """Devuelve el año lectivo esperado (diciembre => a?o siguiente)."""
+    """Devuelve el año lectivo esperado (diciembre => año siguiente)."""
     actual = fecha or dt.date.today()
     return actual.year + 1 if actual.month == 12 else actual.year
 
 
 def extraer_anio_desde_texto(texto: str) -> int:
-    """Extrae un a?o de 4 dígitos desde un texto."""
+    """Extrae un año de 4 dígitos desde un texto."""
     coincidencia = re.search(r"(20\d{2})", texto or "")
     if not coincidencia:
         raise ValueError(
-            f"No se pudo detectar el a?o escolar en el texto: {texto!r}"
+            f"No se pudo detectar el año escolar en el texto: {texto!r}"
         )
     return int(coincidencia.group(1))
 
 
 def configurar_anio_escolar(driver: WebDriver, anio_esperado: int) -> None:
-    """Configura el a?o escolar en SGES seleccionando el a?o esperado."""
+    """Configura el año escolar en SGES seleccionando el año esperado."""
     boton = WebDriverWait(driver, TIMEOUT).until(
         EC.element_to_be_clickable((By.XPATH, XPATH_BOTON_CONFIGURAR_ANIO))
     )
     hacer_clic(driver, boton)
-    print("Bot?n de configuraci?n de a?o escolar presionado.")
+    print("Botón de configuración de año escolar presionado.")
 
     campo = WebDriverWait(driver, TIMEOUT).until(
         EC.element_to_be_clickable((By.XPATH, XPATH_SELECT_ANIO))
     )
     Select(campo).select_by_value(str(anio_esperado))
-    print(f"A?o escolar seleccionado: {anio_esperado}")
+    print(f"Año escolar seleccionado: {anio_esperado}")
 
     boton_enviar = WebDriverWait(driver, TIMEOUT).until(
         EC.element_to_be_clickable((By.XPATH, XPATH_BOTON_ENVIAR_ANIO))
     )
     hacer_clic(driver, boton_enviar)
-    print("Cambios de a?o escolar enviados.")
+    print("Cambios de año escolar enviados.")
 
     texto_alerta = aceptar_alerta_si_existe(driver, espera=10)
     if texto_alerta is not None:
@@ -162,9 +150,9 @@ def _navegador_disponible(driver: WebDriver) -> bool:
 
 
 def abrir_configuracion(driver: WebDriver) -> None:
-    """Abre la opci?n Configurar en el panel de SGES."""
+    """Abre la opción Configurar en el panel de SGES."""
     if not _navegador_disponible(driver):
-        print("El navegador ya no est? disponible antes de abrir Configurar.")
+        print("El navegador ya no está disponible antes de abrir Configurar.")
         return
 
     try:
@@ -178,20 +166,20 @@ def abrir_configuracion(driver: WebDriver) -> None:
             )
         except (TimeoutException, InvalidSessionIdException, WebDriverException) as error:
             if not _navegador_disponible(driver):
-                print("El navegador se cerr? antes de poder abrir Configurar.")
+                print("El navegador se cerró antes de poder abrir Configurar.")
                 return
-            raise RuntimeError("No se encontr? el bot?n Configurar en SGES.") from error
+            raise RuntimeError("No se encontró el botón Configurar en SGES.") from error
 
     try:
         hacer_clic(driver, boton)
-        print("Opci?n Configurar abierta.")
+        print("Opción Configurar abierta.")
     except (InvalidSessionIdException, WebDriverException):
-        print("El navegador se cerr? durante la navegaci?n a Configurar.")
+        print("El navegador se cerró durante la navegación a Configurar.")
 
 
 def sincronizar_matriculas(driver: WebDriver) -> None:
-    """Punto de extensi?n para el flujo de sincronizaci?n en SGES."""
-    print(f"Sesi?n SGES lista. URL actual: {driver.current_url}")
+    """Punto de extensión para el flujo de sincronización en SGES."""
+    print(f"Sesión SGES lista. URL actual: {driver.current_url}")
     abrir_configuracion(driver)
     verificar_anio_escolar(driver)
 

@@ -13,7 +13,7 @@ def test_obtener_anio_escolar_esperado_otro_mes_actual() -> None:
 
 
 def test_extraer_anio_desde_texto() -> None:
-    assert modulo.extraer_anio_desde_texto("A?o lectivo 2027") == 2027
+    assert modulo.extraer_anio_desde_texto("Año lectivo 2027") == 2027
 
 
 def test_verificar_anio_escolar_imprime_y_valida(monkeypatch, capsys) -> None:

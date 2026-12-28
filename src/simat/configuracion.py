@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import base64
 import ctypes
@@ -115,7 +115,7 @@ def _inicializar(conexion: sqlite3.Connection) -> None:
             actualizado_en TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS credenciales_portal (
-            portal TEXT PRIMARY KEY CHECK (portal IN ('SGES', 'SIMAT')),
+            portal TEXT PRIMARY KEY,
             url TEXT NOT NULL DEFAULT '',
             usuario TEXT NOT NULL DEFAULT '',
             contrasena_protegida TEXT NOT NULL DEFAULT '',
@@ -133,21 +133,55 @@ def _inicializar(conexion: sqlite3.Connection) -> None:
         """
     )
     ahora = datetime.now().isoformat(timespec="seconds")
-    # Migraci?n suave: agregar columna url si la BD ya exist?a.
-    columnas = {
+
+    # Migración: ampliar credenciales_portal si la tabla vieja tenía CHECK restrictivo.
+    fila_sql = conexion.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='credenciales_portal'"
+    ).fetchone()
+    sql_tabla = ((fila_sql["sql"] if fila_sql else "") or "").upper()
+    if "CHECK" in sql_tabla and "HUMANO" not in sql_tabla:
+        conexion.executescript(
+            """
+            ALTER TABLE credenciales_portal RENAME TO credenciales_portal_old;
+            CREATE TABLE credenciales_portal (
+                portal TEXT PRIMARY KEY,
+                url TEXT NOT NULL DEFAULT '',
+                usuario TEXT NOT NULL DEFAULT '',
+                contrasena_protegida TEXT NOT NULL DEFAULT '',
+                actualizado_en TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO credenciales_portal (portal, url, usuario, contrasena_protegida, actualizado_en)
+                SELECT portal, url, usuario, contrasena_protegida, actualizado_en FROM credenciales_portal_old;
+            DROP TABLE credenciales_portal_old;
+            """
+        )
+
+    # Migración suave: columnas que pueden faltar en BD existentes.
+    columnas_portal = {
         fila["name"]
         for fila in conexion.execute("PRAGMA table_info(credenciales_portal)").fetchall()
     }
-    if "url" not in columnas:
+    if "url" not in columnas_portal:
         conexion.execute(
             "ALTER TABLE credenciales_portal ADD COLUMN url TEXT NOT NULL DEFAULT ''"
         )
 
+    columnas_inst = {
+        fila["name"]
+        for fila in conexion.execute("PRAGMA table_info(institucion)").fetchall()
+    }
+    for columna in ("documento_identificacion", "nombre_rector", "firma_digital"):
+        if columna not in columnas_inst:
+            conexion.execute(
+                f"ALTER TABLE institucion ADD COLUMN {columna} TEXT NOT NULL DEFAULT ''"
+            )
+
     conexion.execute(
-        "INSERT OR IGNORE INTO institucion (id, nombre, actualizado_en) VALUES (1, '', ?)",
+        "INSERT OR IGNORE INTO institucion (id, nombre, documento_identificacion, nombre_rector, firma_digital, actualizado_en) "
+        "VALUES (1, '', '', '', '', ?)",
         (ahora,),
     )
-    for portal in ("SGES", "SIMAT"):
+    for portal in ("SGES", "SIMAT", "HUMANO"):
         conexion.execute(
             "INSERT OR IGNORE INTO credenciales_portal (portal, url, usuario, contrasena_protegida, actualizado_en) "
             "VALUES (?, '', '', '', ?)",
@@ -159,6 +193,9 @@ def _inicializar(conexion: sqlite3.Connection) -> None:
 @dataclass
 class ConfiguracionInstitucion:
     nombre: str = ""
+    documento_identificacion: str = ""
+    nombre_rector: str = ""
+    firma_digital: str = ""
 
 
 @dataclass
@@ -172,17 +209,40 @@ class CredencialesPortal:
 def obtener_configuracion() -> ConfiguracionInstitucion:
     with conectar() as conexion:
         fila = conexion.execute(
-            "SELECT nombre FROM institucion WHERE id = 1"
+            "SELECT nombre, documento_identificacion, nombre_rector, firma_digital FROM institucion WHERE id = 1"
         ).fetchone()
-    return ConfiguracionInstitucion(nombre=(fila["nombre"] if fila else ""))
+    if not fila:
+        return ConfiguracionInstitucion()
+    return ConfiguracionInstitucion(
+        nombre=fila["nombre"] or "",
+        documento_identificacion=fila["documento_identificacion"] or "",
+        nombre_rector=fila["nombre_rector"] or "",
+        firma_digital=fila["firma_digital"] or "",
+    )
 
 
-def guardar_configuracion(*, nombre_institucion: str) -> None:
+def guardar_configuracion(
+    *,
+    nombre_institucion: str,
+    documento_identificacion: str = "",
+    nombre_rector: str = "",
+    firma_digital: str = "",
+) -> None:
     ahora = datetime.now().isoformat(timespec="seconds")
     with conectar() as conexion:
         conexion.execute(
-            "UPDATE institucion SET nombre = ?, actualizado_en = ? WHERE id = 1",
-            (nombre_institucion.strip(), ahora),
+            """
+            UPDATE institucion
+            SET nombre = ?, documento_identificacion = ?, nombre_rector = ?, firma_digital = ?, actualizado_en = ?
+            WHERE id = 1
+            """,
+            (
+                nombre_institucion.strip(),
+                documento_identificacion.strip(),
+                nombre_rector.strip(),
+                firma_digital.strip(),
+                ahora,
+            ),
         )
         conexion.commit()
 
@@ -212,7 +272,7 @@ def guardar_credenciales_portal(
     portal: str, *, usuario: str, contrasena: str, url: str | None = None
 ) -> None:
     portal = portal.upper().strip()
-    if portal not in {"SGES", "SIMAT"}:
+    if portal not in {"SGES", "SIMAT", "HUMANO"}:
         raise ValueError(f"Portal no soportado: {portal}")
     ahora = datetime.now().isoformat(timespec="seconds")
     protegido = _proteger_dpapi(contrasena)

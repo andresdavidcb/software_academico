@@ -1,4 +1,4 @@
-"""Crea la plantilla CSV para asignaci?n de grupos."""
+"""Crea la plantilla CSV para asignación de grupos."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def cargar_sedes(ruta: str | Path = RUTA_SEDES) -> list[dict[str, str]]:
 
 
 def construir_nombre_grupo(grado: int, abreviatura: str) -> str:
-    """Construye el nombre del grupo seg?n el grado y la abreviatura de sede."""
+    """Construye el nombre del grupo según el grado y la abreviatura de sede."""
     if grado == -2:
         prefijo = "PRE"
     elif grado == -1:
@@ -34,7 +34,7 @@ def generar_asignacion_grupos(
     sedes: list[dict[str, str]],
     grados: list[int] | None = None,
 ) -> list[dict[str, str]]:
-    """Genera la lista de asignaci?n de grupos por sede y grado."""
+    """Genera la lista de asignación de grupos por sede y grado."""
     grados_a_usar = GRADOS if grados is None else grados
     filas: list[dict[str, str]] = []
     for sede in sedes:

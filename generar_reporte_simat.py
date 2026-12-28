@@ -59,7 +59,7 @@ SELECTOR_PRIMER_RESULTADO_PROCESOS = (
 
 
 def obtener_anio_consulta() -> int:
-    """Calcula el a?o de consulta (diciembre incrementa al siguiente a?o)."""
+    """Calcula el año de consulta (diciembre incrementa al siguiente año)."""
     now = dt.datetime.now()
     return now.year + (1 if now.month == 12 else 0)
 
@@ -94,7 +94,7 @@ def clic_elemento(
     """Espera a que el elemento sea clicable y hace clic.
 
     Reintenta ante referencias obsoletas (stale), comunes cuando SIMAT
-    redibuja el men?/DOM tras una carga.
+    redibuja el menú/DOM tras una carga.
     """
     fin = dt.datetime.now().timestamp() + timeout
     ultimo_error = None
@@ -434,7 +434,7 @@ def descargar_y_descomprimir_resultado(
 
 
 def generar_reportes(driver: WebDriver) -> None:
-    """Ejecuta el flujo completo de generaci?n de reportes SIMAT."""
+    """Ejecuta el flujo completo de generación de reportes SIMAT."""
     get_report_links(driver)
     custom_search(driver)
     order_elements_criteria(driver)
@@ -448,7 +448,7 @@ def generar_reportes(driver: WebDriver) -> None:
 
 
 class GeneradorReportesSimat(ProcesoSimat):
-    """Proceso que genera reportes en SIMAT usando la sesi?n compartida."""
+    """Proceso que genera reportes en SIMAT usando la sesión compartida."""
 
     def __init__(self) -> None:
         super().__init__(directorio_descarga=DIRECTORIO_REPORTES)
