@@ -14,6 +14,10 @@ a = Analysis(
         'simat.sesion',
         'simat.proceso',
         'simat.texto',
+        'simat.imagenes',
+        'cargar_docentes',
+        'bs4',
+        'soupsieve',
         # Selenium 4.55+ carga estos módulos de forma dinámica (lazy imports)
         # y PyInstaller no los detecta automáticamente.
         'selenium.webdriver.chrome.options',
@@ -27,6 +31,9 @@ a = Analysis(
         'psycopg',
         'psycopg.pq',
         'openpyxl',
+        'PIL',
+        'PIL.Image',
+        'PIL.ImageTk',
     ],
     hookspath=[],
     hooksconfig={},

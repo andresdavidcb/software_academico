@@ -38,3 +38,6 @@ reportes/
 modelo/edusync.db
 modelo/edusync.db-wal
 modelo/edusync.db-shm
+modelo/firma_digital.png
+modelo/.tmp/
+modelo/docentes.csv
