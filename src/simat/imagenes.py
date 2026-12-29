@@ -1,7 +1,7 @@
-"""Utilidades para cargar y convertir im?genes.
+"""Utilidades para cargar y convertir imágenes.
 
-Este m?dulo centraliza la lectura de im?genes y su conversi?n a PNG para que
-otras pantallas/procesos (firma digital, logos, etc.) reutilicen la misma l?gica.
+Este módulo centraliza la lectura de imágenes y su conversión a PNG para que
+otras pantallas/procesos (firma digital, logos, etc.) reutilicen la misma lógica.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from PIL import Image
 RutaLike = Union[str, Path]
 
 # Umbral de transparencia para considerar que una imagen "ya tiene fondo removido".
-# (porcentaje de p?xeles con alfa < 255)
+# (porcentaje de píxeles con alfa < 255)
 UMBRAL_TRANSPARENCIA_FONDO = 0.01
 
 
@@ -27,13 +27,13 @@ def cargar_imagen(ruta: RutaLike) -> Image.Image:
     """Carga una imagen desde disco y devuelve una copia en memoria."""
     origen = Path(ruta)
     if not origen.exists():
-        raise FileNotFoundError(f"No se encontr? la imagen: {origen}")
+        raise FileNotFoundError(f"No se encontró la imagen: {origen}")
     with Image.open(origen) as img:
         return img.copy()
 
 
 def porcentaje_pixeles_transparentes(imagen: Image.Image) -> float:
-    """Retorna el porcentaje (0-100) de p?xeles con transparencia (alfa < 255)."""
+    """Retorna el porcentaje (0-100) de píxeles con transparencia (alfa < 255)."""
     img = imagen
     if img.mode == "P":
         info = img.info or {}
@@ -59,8 +59,8 @@ def tiene_fondo_transparente(
     """Indica si la imagen ya tiene fondo transparente/removido.
 
     Regla:
-    - JPG/JPEG no traen canal alfa ?til: se consideran sin transparencia.
-    - PNG (u otros con alfa): se eval?a el porcentaje de p?xeles transparentes.
+    - JPG/JPEG no traen canal alfa útil: se consideran sin transparencia.
+    - PNG (u otros con alfa): se evalúa el porcentaje de píxeles transparentes.
       Si supera el umbral, se considera que ya tiene fondo removido.
     """
     return porcentaje_pixeles_transparentes(imagen) >= float(umbral_porcentaje)
@@ -69,7 +69,7 @@ def tiene_fondo_transparente(
 def _quitar_fondo_claro_local(imagen: Image.Image) -> Image.Image:
     """Fallback sin IA: elimina fondo claro/blanco por umbral.
 
-    Se usa cuando rembg no est? disponible en el Python actual ni en un Python
+    Se usa cuando rembg no está disponible en el Python actual ni en un Python
     externo. Funciona bien para firmas oscuras sobre fondo claro (JPG escaneado).
     """
     img = imagen.convert("RGBA")
@@ -91,14 +91,14 @@ def _quitar_fondo_claro_local(imagen: Image.Image) -> Image.Image:
 
 
 def recortar_a_contenido(imagen: Image.Image, margen: int = 2) -> Image.Image:
-    """Recorta la imagen al ?rea visible (contenido no transparente).
+    """Recorta la imagen al área visible (contenido no transparente).
 
     Si la imagen no tiene transparencia o no se detecta caja visible, se retorna
     una copia sin cambios (aparte de asegurar RGBA cuando aplique).
     """
     img = imagen.convert("RGBA") if imagen.mode != "RGBA" else imagen.copy()
     alfa = img.getchannel("A")
-    bbox = alfa.getbbox()  # ?rea no totalmente transparente
+    bbox = alfa.getbbox()  # área no totalmente transparente
     if not bbox:
         return img
 
@@ -111,10 +111,10 @@ def recortar_a_contenido(imagen: Image.Image, margen: int = 2) -> Image.Image:
 
 
 def _comandos_python_rembg() -> list[list[str]]:
-    """Comandos candidatos para ejecutar rembg en un Python externo (opci?n 2)."""
+    """Comandos candidatos para ejecutar rembg en un Python externo (opción 2)."""
     candidatos: list[list[str]] = []
 
-    # Permite forzar un int?rprete espec?fico con rembg instalado.
+    # Permite forzar un intérprete específico con rembg instalado.
     configurado = (os.environ.get("EDUSYNC_REMBG_PYTHON") or "").strip()
     if configurado:
         candidatos.append([configurado])
@@ -130,7 +130,7 @@ def _comandos_python_rembg() -> list[list[str]]:
         if ruta:
             candidatos.append([ruta])
 
-    # Evitar usar el mismo int?rprete que ya fall? localmente.
+    # Evitar usar el mismo intérprete que ya falló localmente.
     actual = str(Path(sys.executable).resolve())
     unicos: list[list[str]] = []
     vistos: set[tuple[str, ...]] = set()
@@ -151,7 +151,7 @@ def _comandos_python_rembg() -> list[list[str]]:
 
 
 def _quitar_fondo_con_ia_subprocess(imagen: Image.Image) -> Image.Image:
-    """Quita fondo usando rembg en otro int?rprete Python (puente opci?n 2)."""
+    """Quita fondo usando rembg en otro intérprete Python (puente opción 2)."""
     errores: list[str] = []
     with tempfile.TemporaryDirectory(prefix="edusync_rembg_") as tmp:
         tmp_dir = Path(tmp)
@@ -196,7 +196,7 @@ else:
                     return img.copy()
 
             detalle = (proc.stderr or proc.stdout or "").strip()
-            detalle = detalle.splitlines()[-1] if detalle else f"c?digo {proc.returncode}"
+            detalle = detalle.splitlines()[-1] if detalle else f"código {proc.returncode}"
             errores.append(f"{' '.join(cmd)}: {detalle}")
 
     # Fallback local (sin IA) si no hay Python externo con rembg disponible.
@@ -216,19 +216,19 @@ else:
 def quitar_fondo_con_ia(imagen: Image.Image) -> Image.Image:
     """Quita el fondo con IA usando `rembg`.
 
-    Se usa cuando la imagen no tiene fondo transparente (t?picamente JPG/JPEG,
+    Se usa cuando la imagen no tiene fondo transparente (típicamente JPG/JPEG,
     o PNG sin transparencia real).
 
-    Estrategia (opci?n 2):
+    Estrategia (opción 2):
     1. Intentar `rembg` en el Python actual.
     2. Si falla (ej. Python 3.15 sin onnxruntime), ejecutar rembg en otro
-       int?rprete compatible v?a subprocess.
+       intérprete compatible vía subprocess.
     """
     try:
         from rembg import remove  # type: ignore
 
         resultado = remove(imagen)
-        # rembg puede devolver PIL.Image o bytes seg?n versi?n/entrada.
+        # rembg puede devolver PIL.Image o bytes según versión/entrada.
         if isinstance(resultado, Image.Image):
             return resultado
         if isinstance(resultado, (bytes, bytearray)):
@@ -239,7 +239,7 @@ def quitar_fondo_con_ia(imagen: Image.Image) -> Image.Image:
         # Fallback defensivo.
         return Image.fromarray(resultado)  # type: ignore[arg-type]
     except BaseException:
-        # Opci?n 2: puente a un Python externo con rembg+onnxruntime funcional.
+        # Opción 2: puente a un Python externo con rembg+onnxruntime funcional.
         # rembg puede llamar sys.exit() cuando no hay backend onnxruntime.
         return _quitar_fondo_con_ia_subprocess(imagen)
 
@@ -268,9 +268,9 @@ def preparar_imagen_png(
     """Carga una imagen y la deja lista como PNG (RGBA).
 
     - Convierte a PNG/RGBA.
-    - Si `quitar_fondo` es True, aplica eliminaci?n de fondo por IA solo cuando
+    - Si `quitar_fondo` es True, aplica eliminación de fondo por IA solo cuando
       la imagen no tenga transparencia previa.
-    - Si `recortar` es True, recorta al ?rea visible de la firma.
+    - Si `recortar` es True, recorta al área visible de la firma.
     """
     imagen = cargar_imagen(ruta)
 
@@ -297,7 +297,7 @@ def procesar_imagen_seleccionada(
     Reglas:
     - JPG/JPEG (o imagen sin transparencia): quita fondo con IA y recorta.
     - PNG con transparencia real (fondo ya removido): NO altera el contenido,
-      solo recorta al ancho/alto donde est? la firma.
+      solo recorta al ancho/alto donde está la firma.
 
     Devuelve (ruta_destino, metadata).
     """

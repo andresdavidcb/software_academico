@@ -153,7 +153,7 @@ def test_primer_ejecucion_consolidado_no_muestra_advertencia() -> None:
     assert proceso.limpiar_antes is False
 
 
-def test_reejecucion_otros_procesos_tambien_adverte() -> None:
+def test_reejecucion_otros_procesos_también_adverte() -> None:
     app = _app_con_proceso_completado("matriculas_masivas")
     dialogo = Mock(resultado=False)
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from tkinter import messagebox
 
 from cargar_docentes import CargadorDocentesSGES
+from cargar_docentes import CargadorDocentesSGES
 from consolidados_sges import GeneradorConsolidadoFinal
 from generar_reporte_simat import GeneradorReportesSimat
 from matriculas_masivas import MatriculadorMasivo
@@ -184,13 +185,13 @@ class EduSyncApp(tk.Tk):
         self.menu_items = [
             MenuItem(
                 "fin",
-                "Finalizaci?n a?o escolar",
-                "Procesos de cierre y control del a?o lectivo.",
+                "Finalización año escolar",
+                "Procesos de cierre y control del año lectivo.",
             ),
             MenuItem(
                 "inicio",
-                "Inicio de a?o escolar",
-                "Procesos de preparaci?n y sincronizaci?n del nuevo a?o.",
+                "Inicio de año escolar",
+                "Procesos de preparación y sincronización del nuevo año.",
             ),
             MenuItem(
                 "docentes",
@@ -199,8 +200,8 @@ class EduSyncApp(tk.Tk):
             ),
             MenuItem(
                 "config",
-                "Configuraci?n",
-                "Datos de la instituci?n y credenciales de los portales.",
+                "Configuración",
+                "Datos de la institución y credenciales de los portales.",
             ),
         ]
         # (id, título, descripción, comando, habilitado)
@@ -601,30 +602,30 @@ class EduSyncApp(tk.Tk):
         self.action_buttons = []
 
         if key == "fin":
-            self.header_title.config(text="Finalizaci?n a?o escolar")
-            self.header_subtitle.config(text="Cierre acad?mico y control de resultados del periodo.")
-            self.content_title.config(text="Procesos de finalizaci?n")
-            self.content_desc.config(text="Selecciona una acci?n para ejecutar el proceso correspondiente.")
+            self.header_title.config(text="Finalización año escolar")
+            self.header_subtitle.config(text="Cierre académico y control de resultados del periodo.")
+            self.content_title.config(text="Procesos de finalización")
+            self.content_desc.config(text="Selecciona una acción para ejecutar el proceso correspondiente.")
         elif key == "inicio":
-            self.header_title.config(text="Inicio de a?o escolar")
-            self.header_subtitle.config(text="Preparaci?n operativa y sincronizaci?n para el nuevo a?o lectivo.")
+            self.header_title.config(text="Inicio de año escolar")
+            self.header_subtitle.config(text="Preparación operativa y sincronización para el nuevo año lectivo.")
             self.content_title.config(text="Procesos de inicio")
-            self.content_desc.config(text="Ejecuta matr?culas, reportes y sincronizaci?n con las plataformas integradas.")
+            self.content_desc.config(text="Ejecuta matrículas, reportes y sincronización con las plataformas integradas.")
         elif key == "docentes":
             self.header_title.config(text="Docentes")
-            self.header_subtitle.config(text="Carga informaci?n de docentes desde SGES.")
+            self.header_subtitle.config(text="Carga información de docentes desde SGES.")
             self.content_title.config(text="Docentes")
-            self.content_desc.config(text="Selecciona una pesta?a y ejecuta la acci?n disponible.")
+            self.content_desc.config(text="Selecciona una pestaña y ejecuta la acción disponible.")
             self._render_docentes()
-            self.status_var.set(f"Secci?n activa: {self.header_title.cget('text')}")
+            self.status_var.set(f"Sección activa: {self.header_title.cget('text')}")
             return
         else:
-            self.header_title.config(text="Configuraci?n")
-            self.header_subtitle.config(text="Administra los datos locales de la instituci?n y los accesos a portales.")
-            self.content_title.config(text="Configuraci?n de la instituci?n")
+            self.header_title.config(text="Configuración")
+            self.header_subtitle.config(text="Administra los datos locales de la institución y los accesos a portales.")
+            self.content_title.config(text="Configuración de la institución")
 
             self._render_configuracion()
-            self.status_var.set(f"Secci?n activa: {self.header_title.cget('text')}")
+            self.status_var.set(f"Sección activa: {self.header_title.cget('text')}")
             return
 
         actions = self.menu_actions.get(key, [])
@@ -959,8 +960,8 @@ class EduSyncApp(tk.Tk):
             btn.pack(side="left", padx=(0, 8))
             botones_pestana[nombre] = btn
 
-        # Acciones (abajo, siempre visible): se empaqueta antes del ?rea
-        # para que el bot?n Guardar nunca quede oculto.
+        # Acciones (abajo, siempre visible): se empaqueta antes del área
+        # para que el botón Guardar nunca quede oculto.
         acciones = tk.Frame(outer, bg=self.colors["card"])
         acciones.pack(fill="x", side="bottom", pady=(10, 0))
 
@@ -1142,7 +1143,7 @@ class EduSyncApp(tk.Tk):
         mostrar_pestana("Datos institucionales")
 
     def _mostrar_mensaje_config(self, mensaje: str, tipo: str = "success", ms: int = 5000) -> None:
-        """Muestra un mensaje temporal en Configuraci?n (se oculta autom?ticamente)."""
+        """Muestra un mensaje temporal en Configuración (se oculta automáticamente)."""
         if not hasattr(self, "config_msg_var"):
             return
         color = self.colors.get("success", "#166534")
@@ -1164,7 +1165,7 @@ class EduSyncApp(tk.Tk):
                 pass
 
         def _limpiar() -> None:
-            # Solo limpiar si el mensaje no cambi?.
+            # Solo limpiar si el mensaje no cambió.
             if getattr(self, "config_msg_var", None) is not None and self.config_msg_var.get() == mensaje:
                 self.config_msg_var.set("")
 
@@ -1183,9 +1184,9 @@ class EduSyncApp(tk.Tk):
     def _ruta_firma_guardada(self) -> str:
         """Guarda la firma digital en la carpeta local del modelo.
 
-        El proceso de cargar/convertir/recortar se delega al m?dulo compartido de
-        im?genes; la decisi?n de d?nde guardar la firma es espec?fica de esta
-        configuraci?n institucional.
+        El proceso de cargar/convertir/recortar se delega al módulo compartido de
+        imágenes; la decisión de dónde guardar la firma es específica de esta
+        configuración institucional.
         """
         ruta = (self._firma_digital_ruta or "").strip()
         if not ruta:
@@ -1202,7 +1203,7 @@ class EduSyncApp(tk.Tk):
         from simat.imagenes import convertir_imagen_a_png
 
         # Al guardar, normalizamos a PNG y recortamos bordes transparentes.
-        # La eliminaci?n de fondo se ejecuta al seleccionar la imagen.
+        # La eliminación de fondo se ejecuta al seleccionar la imagen.
         convertir_imagen_a_png(origen, destino, quitar_fondo=False, recortar=True)
         return str(destino)
 
@@ -1218,7 +1219,7 @@ class EduSyncApp(tk.Tk):
         path = Path(ruta)
         if not path.exists():
             self._firma_digital_preview = None
-            label.configure(image="", text="No se encontr?\nla imagen", compound="center", width=28, height=4)
+            label.configure(image="", text="No se encontró\nla imagen", compound="center", width=28, height=4)
             return
         try:
             from PIL import Image, ImageTk
@@ -1245,7 +1246,7 @@ class EduSyncApp(tk.Tk):
         ruta = filedialog.askopenfilename(
             title="Seleccionar firma digital",
             filetypes=[
-                ("Im?genes (PNG o JPG)", "*.png *.jpg *.jpeg"),
+                ("Imágenes (PNG o JPG)", "*.png *.jpg *.jpeg"),
                 ("PNG", "*.png"),
                 ("JPG", "*.jpg *.jpeg"),
                 ("Todos los archivos", "*.*"),
@@ -1257,8 +1258,8 @@ class EduSyncApp(tk.Tk):
         try:
             from simat.imagenes import procesar_imagen_seleccionada
 
-            # Procesa en el momento de selecci?n: quita fondo cuando aplica y
-            # recorta al ?rea visible de la firma. Guarda un PNG temporal para
+            # Procesa en el momento de selección: quita fondo cuando aplica y
+            # recorta al área visible de la firma. Guarda un PNG temporal para
             # previsualizar y para que "Guardar" lo copie al modelo.
             tmp_dir = Path("modelo") / ".tmp"
             destino_tmp = tmp_dir / "firma_digital_seleccionada.png"
@@ -1271,7 +1272,7 @@ class EduSyncApp(tk.Tk):
             ruta_final = ruta
             accion = "original"
             if hasattr(self, "config_msg_var"):
-                self._mostrar_mensaje_config(f"No se pudo procesar la imagen autom?ticamente: {error}", "danger")
+                self._mostrar_mensaje_config(f"No se pudo procesar la imagen automáticamente: {error}", "danger")
 
         self._firma_digital_ruta = ruta_final
         if hasattr(self, "cfg_firma_digital_var"):
@@ -1279,8 +1280,8 @@ class EduSyncApp(tk.Tk):
         self._mostrar_preview_firma(ruta_final)
         if accion != "original" and hasattr(self, "config_msg_var"):
             mensajes = {
-                "fondo_removido": "Imagen cargada: se quit? el fondo y se ajust? la firma.",
-                "recortada": "Imagen cargada: ya ten?a fondo transparente; se ajust? al tama?o de la firma.",
+                "fondo_removido": "Imagen cargada: se quitó el fondo y se ajustó la firma.",
+                "recortada": "Imagen cargada: ya tenía fondo transparente; se ajustó al tamaño de la firma.",
                 "sin_cambios": "Imagen cargada.",
             }
             self._mostrar_mensaje_config(mensajes.get(accion, "Imagen cargada."), "success")
@@ -1311,12 +1312,12 @@ class EduSyncApp(tk.Tk):
             )
         except Exception as error:
             _registrar_error(error)
-            self._mostrar_mensaje_config("No se pudo guardar la configuraci?n. Intenta de nuevo.", "danger", ms=5000)
-            messagebox.showerror("Error", "No se pudo guardar la configuraci?n. Intenta de nuevo.")
+            self._mostrar_mensaje_config("No se pudo guardar la configuración. Intenta de nuevo.", "danger", ms=5000)
+            messagebox.showerror("Error", "No se pudo guardar la configuración. Intenta de nuevo.")
             return
-        self.status_var.set("Configuraci?n guardada.")
-        self._mostrar_mensaje_config("Configuraci?n guardada.", "success", ms=5000)
-        messagebox.showinfo("Configuraci?n guardada", "La configuraci?n se guard? correctamente.")
+        self.status_var.set("Configuración guardada.")
+        self._mostrar_mensaje_config("Configuración guardada.", "success", ms=5000)
+        messagebox.showinfo("Configuración guardada", "La configuración se guardó correctamente.")
     def _obtener_docentes_sges(self) -> None:
         if not self._confirmar_reejecucion("docentes_sges"):
             return
@@ -1327,7 +1328,7 @@ class EduSyncApp(tk.Tk):
         )
 
     def _render_docentes(self) -> None:
-        """Pantalla de docentes con pesta?a Docentes SGES."""
+        """Pantalla de docentes con pestaña Docentes SGES."""
         self.action_buttons = []
 
         outer = tk.Frame(self.actions_frame, bg=self.colors["card"])
@@ -1394,7 +1395,7 @@ class EduSyncApp(tk.Tk):
         if completado:
             tk.Label(
                 card,
-                text="? Realizado",
+                text="✓ Realizado",
                 bg="#D1FAE5",
                 fg="#047857",
                 font=("Segoe UI", 9, "bold"),
@@ -1404,7 +1405,7 @@ class EduSyncApp(tk.Tk):
 
         tk.Label(
             card,
-            text="Inicia sesi?n en SGES, consulta la lista de docentes y guarda el resultado en modelo/docentes.csv.",
+            text="Inicia sesión en SGES, consulta la lista de docentes y guarda el resultado en modelo/docentes.csv.",
             bg=self.colors["card_soft"],
             fg=self.colors["muted"],
             font=("Segoe UI", 9),
@@ -1415,7 +1416,7 @@ class EduSyncApp(tk.Tk):
         if completado and fecha:
             tk.Label(
                 card,
-                text=f"?ltima ejecuci?n: {fecha}",
+                text=f"Última ejecución: {fecha}",
                 bg=self.colors["card_soft"],
                 fg="#065F46",
                 font=("Segoe UI", 8, "italic"),

@@ -24,7 +24,7 @@ def _normalizar_texto(valor: str) -> str:
 
 
 def _indices_id_nombre(encabezados: list[str]) -> tuple[int, int]:
-    """Detecta ?ndices de Id y Nombre dentro de una fila de encabezados."""
+    """Detecta índices de Id y Nombre dentro de una fila de encabezados."""
     idx_id: int | None = None
     idx_nombre: int | None = None
 
@@ -36,9 +36,9 @@ def _indices_id_nombre(encabezados: list[str]) -> tuple[int, int]:
             nombre == "id"
             or nombre.startswith("id ")
             or nombre.startswith("id_")
-            or nombre in {"codigo", "c?digo", "cod", "nro", "no.", "no", "#"}
+            or nombre in {"codigo", "código", "cod", "nro", "no.", "no", "#", "número", "numero"}
             or "ident" in nombre
-            or "c?dula" in nombre
+            or "cédula" in nombre
             or "cedula" in nombre
         ):
             idx_id = i
@@ -56,7 +56,7 @@ def _indices_id_nombre(encabezados: list[str]) -> tuple[int, int]:
 
 def _parece_fila_encabezado(valores: list[str]) -> bool:
     texto = " ".join(_normalizar_texto(v).lower() for v in valores)
-    pistas = ("nombre", "docente", "id", "ident", "cedula", "c?dula", "usuario", "correo")
+    pistas = ("nombre", "docente", "id", "ident", "cedula", "cédula", "usuario", "correo")
     return any(pista in texto for pista in pistas)
 
 
@@ -69,11 +69,11 @@ def extraer_tabla_docentes(html: str) -> list[dict[str, str]]:
     soup = BeautifulSoup(html or "", "html.parser")
     contenedor = soup.find("div", class_="art-postcontent")
     if contenedor is None:
-        raise ValueError("No se encontr? el contenedor de docentes en la p?gina de SGES.")
+        raise ValueError("No se encontró el contenedor de docentes en la página de SGES.")
 
     tabla = contenedor.find("table")
     if tabla is None:
-        raise ValueError("No se encontr? la tabla de docentes en la p?gina de SGES.")
+        raise ValueError("No se encontró la tabla de docentes en la página de SGES.")
 
     filas = tabla.find_all("tr")
     registros: list[dict[str, str]] = []
@@ -106,7 +106,7 @@ def extraer_tabla_docentes(html: str) -> list[dict[str, str]]:
         id_valor = valores_td[idx_id] if idx_id < len(valores_td) else ""
         nombre_valor = valores_td[idx_nombre] if idx_nombre < len(valores_td) else ""
 
-        # Si no se detect? nombre en la columna esperada, usar la celda con texto m?s representativa.
+        # Si no se detectó nombre en la columna esperada, usar la celda con texto más representativa.
         if not nombre_valor:
             candidatos = [v for i, v in enumerate(valores_td) if i != idx_id and v]
             if candidatos:
@@ -147,7 +147,7 @@ def guardar_docentes_csv(registros: list[dict[str, str]], ruta: Path = RUTA_CSV_
 
 
 def cargar_docentes_sges(driver: WebDriver | None = None) -> Path:
-    """Inicia sesi?n en SGES, extrae la tabla de docentes y guarda el CSV."""
+    """Inicia sesión en SGES, extrae la tabla de docentes y guarda el CSV."""
     from sincronizar_matriculas_sges import obtener_credenciales_sges
 
     credenciales = obtener_credenciales_sges()
@@ -162,14 +162,14 @@ def cargar_docentes_sges(driver: WebDriver | None = None) -> Path:
 
         # iniciar_sesion usa atributos url/usuario/contrasena (igual que sincronizar_matriculas_sges.py).
         if not iniciar_sesion(driver, credenciales):
-            raise RuntimeError("No se pudo iniciar sesi?n en SGES.")
+            raise RuntimeError("No se pudo iniciar sesión en SGES.")
         aceptar_alerta_si_existe(driver)
 
         boton_usuarios = WebDriverWait(driver, TIMEOUT).until(
             EC.element_to_be_clickable((By.XPATH, XPATH_BOTON_USUARIOS))
         )
         hacer_clic(driver, boton_usuarios)
-        print("Secci?n de usuarios abierta.")
+        print("Sección de usuarios abierta.")
 
         WebDriverWait(driver, TIMEOUT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "div.art-postcontent table"))
@@ -196,7 +196,7 @@ class CargadorDocentesSGES:
             ruta = cargar_docentes_sges()
             print(f"Proceso de carga de docentes finalizado. Archivo: {ruta}")
         except TimeoutException:
-            print("No se pudo completar la carga de docentes: la p?gina tard? demasiado en responder.")
+            print("No se pudo completar la carga de docentes: la página tardó demasiado en responder.")
         except (InvalidSessionIdException, WebDriverException) as exc:
             print(f"No se pudo completar la carga de docentes por un error del navegador: {exc}")
         except Exception as exc:

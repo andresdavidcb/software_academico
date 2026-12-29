@@ -58,11 +58,11 @@ def test_procesar_imagen_seleccionada_png_transparente_solo_recorta(tmp_path, mo
         img.putpixel((x, 4), (10, 10, 10, 255))
     img.save(origen)
 
-    # Si intenta usar IA, debe fallar la prueba: no deber?a llamarse.
+    # Si intenta usar IA, debe fallar la prueba: no debería llamarse.
     import simat.imagenes as mod
 
     def _no_debe_llamarse(_img):
-        raise AssertionError("No se deb?a quitar fondo a un PNG ya transparente")
+        raise AssertionError("No se debía quitar fondo a un PNG ya transparente")
 
     monkeypatch.setattr(mod, "quitar_fondo_con_ia", _no_debe_llamarse)
 
@@ -103,7 +103,7 @@ def test_procesar_imagen_seleccionada_jpg_quita_fondo(tmp_path, monkeypatch):
 
 
 def test_quitar_fondo_con_ia_usa_subprocess_si_falla_local(monkeypatch):
-    """Opci?n 2: si rembg local no est? disponible, usa un Python externo."""
+    """Opción 2: si rembg local no está disponible, usa un Python externo."""
     import simat.imagenes as mod
 
     imagen = Image.new("RGB", (10, 10), (255, 255, 255))
