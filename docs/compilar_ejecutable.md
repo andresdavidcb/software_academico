@@ -1,0 +1,79 @@
+# Cómo compilar y distribuir EduSync (con IA de firmas integrada)
+
+## Para usuarios finales (sin git ni Python)
+
+**No hace falta `git clone` ni instalar Python ni descargar modelos.**
+
+El programa compilado es autocontenido e incluye el quita-fondo con IA
+(`u2net` + `onnxruntime`) dentro de la carpeta `_internal/modelos_ia`.
+
+1. Recibe el archivo `EduSync.zip` (o la carpeta `dist/EduSync` completa).
+2. Extrae el ZIP donde quieras (por ejemplo, en `C:\EduSync` o Escritorio).
+3. Entra en la carpeta extraída `EduSync` y ejecuta **`EduSync.exe`**.
+   - No ejecutes `EduSync.exe` aislado sin el resto de la carpeta: necesita
+     `_internal` para abrir y para el modelo de IA.
+4. La primera vez que quites el fondo de una firma puede tardar unos segundos
+   mientras el motor de IA se inicializa en memoria; las siguientes son rápidas.
+
+## Para desarrolladores que compilan desde `git clone`
+
+Solo en este caso se usa `git` para obtener el **código fuente** (puedes clonarlo
+en cualquier carpeta, no requiere una ruta específica):
+
+```bat
+git clone https://github.com/andresdavidcb/software_academico.git
+cd software_academico
+```
+
+### Requisito: Python 3.13 (64 bits)
+
+La compilación debe hacerse con **Python 3.13**, no con 3.15:
+`onnxruntime` todavía no publica ruedas (`wheels`) para Python 3.15.
+
+```bat
+py -3.13 -m venv .venv313
+.venv313\Scripts\python.exe -m pip install --upgrade pip
+.venv313\Scripts\python.exe -m pip install "beautifulsoup4>=4.12" "openpyxl>=3.1" "Pillow>=10.0" "psycopg[binary]>=3.2" "python-dotenv>=1.0" "selenium>=4.30" "rembg[cpu]>=2.0.50" pyinstaller pytest
+.venv313\Scripts\python.exe -m pip install --no-deps -e .
+```
+
+> Nota: `pyproject.toml` usa `rembg[cpu]`, que instala `onnxruntime`. Instalar
+> `rembg` sin `[cpu]` deja al paquete sin motor ONNX.
+
+### 1. Descargar y verificar el modelo `u2net` (una sola vez por clon)
+
+`u2net.onnx` pesa ~176 MB y **no se sube a git** (`build_assets/` está en
+`.gitignore`). Descárgalo con el script incluido, que verifica su MD5 oficial:
+
+```bat
+.venv313\Scripts\python.exe scripts/preparar_modelo_ia.py
+```
+
+### 2. Compilar con PyInstaller
+
+```bat
+.venv313\Scripts\python.exe -m PyInstaller --noconfirm --clean EduSync.spec
+```
+
+Resultado: carpeta `dist\EduSync` con `EduSync.exe`.
+
+### 3. Verificar compilación
+
+Autoprueba del modelo IA integrado (funciona sin red y no abre ventanas):
+
+```bat
+dist\EduSync\EduSync.exe --check-ia build_assets\autotest\salida.png
+type build_assets\autotest\salida.json
+```
+
+Debe mostrar `"ok": true` y `"alpha_extrema": [0, 255]` (o similar con mínimo 0).
+Luego ejecuta la interfaz normal:
+
+```bat
+dist\EduSync\EduSync.exe
+```
+
+### 4. Empaquetar para entregar
+
+Comprime **toda la carpeta `dist\EduSync`** en un ZIP (por ejemplo
+`EduSync.zip`). No incluyas archivos `.env`, `modelo/edusync.db` ni contraseñas.

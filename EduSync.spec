@@ -1,11 +1,28 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+
+# Directorio raíz del proyecto (donde está EduSync.spec).
+ROOT = os.path.abspath(globals().get("SPECPATH", os.getcwd()))
+
+# Modelo u2net integrado para que el quita-fondo IA funcione sin internet
+# desde el primer clic, sin Python externo ni descargas en la PC del usuario.
+# Preparar antes con: python scripts/preparar_modelo_ia.py
+MODELO_ONNX = os.path.join(
+    ROOT, "build_assets", "models", "u2net", "u2net.onnx"
+)
+if not os.path.isfile(MODELO_ONNX):
+    raise SystemExit(
+        f"No se encontró el modelo IA en {MODELO_ONNX}. "
+        "Ejecuta: python scripts/preparar_modelo_ia.py"
+    )
+
 
 a = Analysis(
     ['main.py'],
     pathex=['src'],
     binaries=[],
-    datas=[],
+    datas=[(MODELO_ONNX, 'modelos_ia')],
     hiddenimports=[
         'simat',
         'simat.auth',
@@ -18,6 +35,19 @@ a = Analysis(
         'cargar_docentes',
         'bs4',
         'soupsieve',
+        # Quita-fondo con IA integrado (u2net + onnxruntime).
+        # No incluimos pymatting/numba: imagenes.py evita su carga porque solo
+        # se usan con alpha_matting=True (que EduSync no activa) y compilaban
+        # numba en frío durante ~1-2 minutos en la primera firma.
+        'rembg',
+        'rembg.session_factory',
+        'rembg.sessions',
+        'onnxruntime',
+        'onnxruntime.capi._pybind_state',
+        'scipy',
+        'scipy.ndimage',
+        'scipy.special',
+        'fastjsonschema',
         # Selenium 4.55+ carga estos módulos de forma dinámica (lazy imports)
         # y PyInstaller no los detecta automáticamente.
         'selenium.webdriver.chrome.options',
@@ -38,7 +68,9 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Excluimos numba/pymatting/llvmlite (se sustituyen por stubs ligeros en
+    # simat.imagenes al no usarse alpha_matting) para ahorrar ~150 MB y 2 min de arranque IA.
+    excludes=['pymatting', 'numba', 'llvmlite'],
     noarchive=False,
     optimize=0,
 )
@@ -53,7 +85,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -66,7 +98,8 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    # Sin UPX: evita falsos positivos de antivirus y corrupción de DLLs de onnxruntime.
+    upx=False,
     upx_exclude=[],
     name='EduSync',
 )

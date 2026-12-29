@@ -6,7 +6,11 @@ edusync_errores.log
 
 # Entornos virtuales
 .venv/
+.venv313/
 venv/
+
+# Modelo de IA descargado para empaquetar (no se versiona, 176 MB)
+build_assets/
 
 # Caché de Python
 __pycache__/

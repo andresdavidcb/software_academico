@@ -22,6 +22,83 @@ RutaLike = Union[str, Path]
 # (porcentaje de píxeles con alfa < 255)
 UMBRAL_TRANSPARENCIA_FONDO = 0.01
 
+# Modelo fijo de IA. rembg >= 2.0.98 cambió el modelo por defecto a "bria-rmbg"
+# (más pesado, licencia restrictiva y descarga automática); fijamos u2net para
+# usar el modelo que integramos localmente con el programa.
+MODELO_REMBG = "u2net"
+_SESION_U2NET = None
+
+
+def _preparar_modelo_local() -> None:
+    """Apunta U2NET_HOME a la carpeta que contiene u2net.onnx integrado.
+
+    En la app compilada el modelo viaja dentro de `_internal/modelos_ia`, por lo
+    que rembg lo encuentra sin internet y sin descargas en tiempo de ejecución.
+    """
+    candidatos: list[Path] = []
+    base_empaquetado = getattr(sys, "_MEIPASS", None)
+    if base_empaquetado:
+        candidatos.append(Path(base_empaquetado) / "modelos_ia")
+    if getattr(sys, "frozen", False):
+        candidatos.append(Path(sys.executable).resolve().parent / "modelos_ia")
+
+    for carpeta in candidatos:
+        if (carpeta / f"{MODELO_REMBG}.onnx").is_file():
+            os.environ["U2NET_HOME"] = str(carpeta)
+            return
+
+
+def _instalar_stubs_pymatting() -> None:
+    """Evita importar numba/pymatting (60-100 s en frío) cuando no se usa alpha matting.
+
+    rembg.bg importa pymatting al cargarse, pero solo llama a esas funciones si
+    alpha_matting=True o decontaminate=True. EduSync nunca activa esos modos.
+    """
+    import types
+
+    if "pymatting" in sys.modules:
+        return
+
+    def _no_disponible(*_args, **_kwargs):
+        raise RuntimeError(
+            "El modo alpha_matting/decontaminate no está habilitado en EduSync."
+        )
+
+    stubs = {}
+    for nombre in (
+        "pymatting",
+        "pymatting.alpha",
+        "pymatting.foreground",
+        "pymatting.util",
+    ):
+        mod = types.ModuleType(nombre)
+        mod.__path__ = []
+        stubs[nombre] = mod
+
+    mod_alpha = types.ModuleType("pymatting.alpha.estimate_alpha_cf")
+    mod_alpha.estimate_alpha_cf = _no_disponible
+    stubs["pymatting.alpha.estimate_alpha_cf"] = mod_alpha
+
+    mod_fg = types.ModuleType("pymatting.foreground.estimate_foreground_ml")
+    mod_fg.estimate_foreground_ml = _no_disponible
+    stubs["pymatting.foreground.estimate_foreground_ml"] = mod_fg
+
+    mod_util = types.ModuleType("pymatting.util.util")
+    mod_util.stack_images = _no_disponible
+    stubs["pymatting.util.util"] = mod_util
+
+    sys.modules.update(stubs)
+
+
+def _obtener_sesion_u2net():
+    """Devuelve una sesión ONNX de u2net reutilizable (carga el modelo una vez)."""
+    global _SESION_U2NET
+    if _SESION_U2NET is None:
+        from rembg import new_session  # type: ignore
+
+        _SESION_U2NET = new_session(MODELO_REMBG)
+    return _SESION_U2NET
+
 
 def cargar_imagen(ruta: RutaLike) -> Image.Image:
     """Carga una imagen desde disco y devuelve una copia en memoria."""
@@ -161,15 +238,37 @@ def _quitar_fondo_con_ia_subprocess(imagen: Image.Image) -> Image.Image:
         imagen.convert("RGBA").save(entrada, format="PNG")
         script.write_text(
             """
+import sys, types
 from pathlib import Path
-import sys
 from PIL import Image
-from rembg import remove
+
+# No cargar numba/pymatting (tarda ~60 s en frío) si no se usa alpha_matting.
+if "pymatting" not in sys.modules:
+    def _nd(*a, **k):
+        raise RuntimeError("alpha_matting deshabilitado")
+    _mods = {}
+    for _n in ("pymatting", "pymatting.alpha", "pymatting.foreground", "pymatting.util"):
+        _m = types.ModuleType(_n)
+        _m.__path__ = []
+        _mods[_n] = _m
+    _a = types.ModuleType("pymatting.alpha.estimate_alpha_cf")
+    _a.estimate_alpha_cf = _nd
+    _mods[_a.__name__] = _a
+    _f = types.ModuleType("pymatting.foreground.estimate_foreground_ml")
+    _f.estimate_foreground_ml = _nd
+    _mods[_f.__name__] = _f
+    _u = types.ModuleType("pymatting.util.util")
+    _u.stack_images = _nd
+    _mods[_u.__name__] = _u
+    sys.modules.update(_mods)
+
+from rembg import remove, new_session
 
 entrada = Path(sys.argv[1])
 salida = Path(sys.argv[2])
+session = new_session("u2net")
 with Image.open(entrada) as img:
-    resultado = remove(img.convert('RGBA'))
+    resultado = remove(img.convert('RGBA'), session=session)
 if isinstance(resultado, Image.Image):
     resultado.save(salida, format='PNG')
 else:
@@ -225,9 +324,12 @@ def quitar_fondo_con_ia(imagen: Image.Image) -> Image.Image:
        intérprete compatible vía subprocess.
     """
     try:
+        _preparar_modelo_local()
+        _instalar_stubs_pymatting()
         from rembg import remove  # type: ignore
 
-        resultado = remove(imagen)
+        session = _obtener_sesion_u2net()
+        resultado = remove(imagen, session=session)
         # rembg puede devolver PIL.Image o bytes según versión/entrada.
         if isinstance(resultado, Image.Image):
             return resultado
