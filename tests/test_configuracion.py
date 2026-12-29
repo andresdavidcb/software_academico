@@ -118,3 +118,98 @@ def test_primer_uso_crea_bd_y_tablas_y_recupera_tablas_faltantes(monkeypatch, tm
         "admin",
         "secreta",
     )
+
+
+# ------------------- Completitud de configuración obligatoria ------------------- #
+
+
+def _guardar_todo_completo(firma_ruta: str):
+    configuracion.guardar_configuracion(
+        nombre_institucion="IED Prueba",
+        documento_identificacion="123456",
+        nombre_rector="Rector Uno",
+        firma_digital=firma_ruta,
+    )
+    configuracion.guardar_credenciales_portal(
+        "SIMAT", usuario="u_simat", contrasena="c_simat"
+    )
+    configuracion.guardar_credenciales_portal(
+        "SGES", url="https://sges.test/", usuario="u_sges", contrasena="c_sges"
+    )
+    configuracion.guardar_credenciales_portal(
+        "HUMANO", usuario="111", contrasena="c_humano"
+    )
+
+
+def test_evaluar_pendientes_lista_exactamente_campos_vacios():
+    inst_vacia = configuracion.ConfiguracionInstitucion()
+    pendientes = configuracion.evaluar_pendientes_configuracion(
+        inst_vacia, {}, firma_existe=False
+    )
+    assert len(pendientes) == 11
+    assert ("Datos institucionales", "Nombre de la institución") in pendientes
+    assert ("Datos institucionales", "Firma digital") in pendientes
+    assert ("SIMAT", "Usuario") in pendientes
+    assert ("SGES", "Página web") in pendientes
+    assert ("Humano en línea", "Documento de identidad") in pendientes
+
+    inst = configuracion.ConfiguracionInstitucion("IE", "1", "Rector", "ruta.png")
+    creds = {
+        "SIMAT": configuracion.CredencialesPortal("SIMAT", "", "u", "c"),
+        "SGES": configuracion.CredencialesPortal("SGES", "   ", "u", "c"),
+        "HUMANO": configuracion.CredencialesPortal("HUMANO", "", "u", "c"),
+    }
+    # Solo falta la URL de SGES y la firma en disco.
+    pendientes = configuracion.evaluar_pendientes_configuracion(
+        inst, creds, firma_existe=False
+    )
+    assert pendientes == [
+        ("Datos institucionales", "Firma digital"),
+        ("SGES", "Página web"),
+    ]
+
+
+def test_configuracion_completa_requiere_firma_existente_en_disco(monkeypatch, tmp_path):
+    _usar_tmp(monkeypatch, tmp_path)
+
+    assert configuracion.configuracion_esta_completa() is False
+    assert len(configuracion.obtener_pendientes_configuracion()) == 11
+
+    # Aunque la ruta esté guardada, si el archivo no existe cuenta como pendiente.
+    _guardar_todo_completo("modelo/firma_digital.png")
+    assert configuracion.configuracion_esta_completa() is False
+    assert configuracion.obtener_pendientes_configuracion() == [
+        ("Datos institucionales", "Firma digital")
+    ]
+
+    carpeta_modelo = configuracion.ruta_carpeta_modelo()
+    carpeta_modelo.mkdir(parents=True, exist_ok=True)
+    firma = carpeta_modelo / "firma_digital.png"
+    firma.write_bytes(b"png-de-prueba")
+
+    assert configuracion.configuracion_esta_completa() is True
+    assert configuracion.obtener_pendientes_configuracion() == []
+
+    # Borrar la firma vuelve a bloquear los menús.
+    firma.unlink()
+    assert configuracion.configuracion_esta_completa() is False
+
+
+def test_contrasena_no_descifrable_se_considera_pendiente(monkeypatch, tmp_path):
+    _usar_tmp(monkeypatch, tmp_path)
+    carpeta_modelo = configuracion.ruta_carpeta_modelo()
+    carpeta_modelo.mkdir(parents=True, exist_ok=True)
+    (carpeta_modelo / "firma_digital.png").write_bytes(b"png")
+    _guardar_todo_completo(str(carpeta_modelo / "firma_digital.png"))
+    assert configuracion.configuracion_esta_completa() is True
+
+    # Corromper el valor DPAPI guardado (por ejemplo, BD movida a otro PC).
+    with configuracion.conectar() as conexion:
+        conexion.execute(
+            "UPDATE credenciales_portal SET contrasena_protegida = ? WHERE portal = 'SIMAT'",
+            ("dato-invalido-no-dpapi",),
+        )
+        conexion.commit()
+
+    assert configuracion.configuracion_esta_completa() is False
+    assert ("SIMAT", "Contraseña") in configuracion.obtener_pendientes_configuracion()

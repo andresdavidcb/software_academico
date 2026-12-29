@@ -2,6 +2,8 @@
 
 import os
 
+from PyInstaller.utils.hooks import collect_submodules
+
 # Directorio raíz del proyecto (donde está EduSync.spec).
 ROOT = os.path.abspath(globals().get("SPECPATH", os.getcwd()))
 
@@ -17,54 +19,83 @@ if not os.path.isfile(MODELO_ONNX):
         "Ejecuta: python scripts/preparar_modelo_ia.py"
     )
 
+# Selenium 4.55 carga la mayoría de sus componentes con importlib.import_module
+# en tiempo de ejecución (webdriver/__init__.py, chrome/__init__.py, bidi/cdp.py).
+# PyInstaller no los detecta estáticamente: se incluyen TODOS sus submódulos.
+# Además, selenium/webdriver/common/devtools no tiene __init__.py (es namespace
+# package), por lo que hay que recolectar explícitamente cada versión CDP.
+DEVTOOLS_VERSIONES = ('v157', 'v158', 'v159', 'latest')
+SELENIUM_SUBMODULOS = (
+    collect_submodules('selenium')
+    + ['selenium.webdriver.common.devtools']
+    + [f'selenium.webdriver.common.devtools.{v}' for v in DEVTOOLS_VERSIONES]
+    + [
+        sub
+        for v in DEVTOOLS_VERSIONES
+        for sub in collect_submodules(f'selenium.webdriver.common.devtools.{v}')
+    ]
+)
+
+HIDDEN_IMPORTS = list(dict.fromkeys([
+    'simat',
+    'simat.auth',
+    'simat.configuracion',
+    'simat.entorno',
+    'simat.estado',
+    'simat.sesion',
+    'simat.proceso',
+    'simat.texto',
+    'simat.imagenes',
+    'interfaz',
+    'cargar_docentes',
+    'consolidados_sges',
+    'generar_reporte_simat',
+    'matriculas_masivas',
+    'reportar_reprobados',
+    'sincronizar_matriculas_sges',
+    'bs4',
+    'soupsieve',
+    # Quita-fondo con IA integrado (u2net + onnxruntime).
+    # No incluimos pymatting/numba: imagenes.py evita su carga porque solo
+    # se usan con alpha_matting=True (que EduSync no activa) y compilaban
+    # numba en frío durante ~1-2 minutos en la primera firma.
+    'rembg',
+    'rembg.session_factory',
+    'rembg.sessions',
+    *collect_submodules('rembg.sessions'),
+    'onnxruntime',
+    'onnxruntime.capi._pybind_state',
+    'scipy',
+    'scipy.ndimage',
+    'scipy.special',
+    'fastjsonschema',
+    # WebDriver / Selenium y librerías que importa de forma dinámica.
+    *SELENIUM_SUBMODULOS,
+    'trio',
+    'trio_websocket',
+    'websocket',
+    'wsproto',
+    'h11',
+    'urllib3',
+    'certifi',
+    # BD, archivos Excel y variables de entorno.
+    'psycopg',
+    'psycopg.pq',
+    'psycopg_binary',
+    'openpyxl',
+    'dotenv',
+    'PIL',
+    'PIL.Image',
+    'PIL.ImageTk',
+]))
+
 
 a = Analysis(
     ['main.py'],
     pathex=['src'],
     binaries=[],
     datas=[(MODELO_ONNX, 'modelos_ia')],
-    hiddenimports=[
-        'simat',
-        'simat.auth',
-        'simat.configuracion',
-        'simat.estado',
-        'simat.sesion',
-        'simat.proceso',
-        'simat.texto',
-        'simat.imagenes',
-        'cargar_docentes',
-        'bs4',
-        'soupsieve',
-        # Quita-fondo con IA integrado (u2net + onnxruntime).
-        # No incluimos pymatting/numba: imagenes.py evita su carga porque solo
-        # se usan con alpha_matting=True (que EduSync no activa) y compilaban
-        # numba en frío durante ~1-2 minutos en la primera firma.
-        'rembg',
-        'rembg.session_factory',
-        'rembg.sessions',
-        'onnxruntime',
-        'onnxruntime.capi._pybind_state',
-        'scipy',
-        'scipy.ndimage',
-        'scipy.special',
-        'fastjsonschema',
-        # Selenium 4.55+ carga estos módulos de forma dinámica (lazy imports)
-        # y PyInstaller no los detecta automáticamente.
-        'selenium.webdriver.chrome.options',
-        'selenium.webdriver.chrome.service',
-        'selenium.webdriver.chrome.webdriver',
-        'selenium.webdriver.chromium.options',
-        'selenium.webdriver.chromium.service',
-        'selenium.webdriver.chromium.webdriver',
-        'selenium.webdriver.common.selenium_manager',
-        'selenium.webdriver.common.service',
-        'psycopg',
-        'psycopg.pq',
-        'openpyxl',
-        'PIL',
-        'PIL.Image',
-        'PIL.ImageTk',
-    ],
+    hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

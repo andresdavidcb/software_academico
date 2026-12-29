@@ -14,6 +14,13 @@ El programa compilado es autocontenido e incluye el quita-fondo con IA
      `_internal` para abrir y para el modelo de IA.
 4. La primera vez que quites el fondo de una firma puede tardar unos segundos
    mientras el motor de IA se inicializa en memoria; las siguientes son rápidas.
+5. **Google Chrome debe estar instalado** en la PC del usuario para los procesos
+   que abren SIMAT o SGES. El ejecutable ya incluye Selenium y el gestor de
+   controladores (`selenium-manager.exe`) para localizar/descargar ChromeDriver,
+   pero el navegador Chrome lo instala el usuario (o la institución).
+6. Para SIMAT, la URL se lee desde `SIMAT_URL` en el archivo **`.env`** colocado
+   **junto a `EduSync.exe`** (no dentro de `_internal`). Las credenciales de los
+   portales se guardan en Configuración dentro del programa (cifradas con DPAPI).
 
 ## Para desarrolladores que compilan desde `git clone`
 
@@ -57,7 +64,23 @@ py -3.13 -m venv .venv313
 
 Resultado: carpeta `dist\EduSync` con `EduSync.exe`.
 
+> Nota sobre WebDriver/Selenium: Selenium carga muchos módulos con
+> `importlib.import_module` (Chrome, `Keys`, `ActionChains`, BiDi/CDP, `devtools`).
+> `EduSync.spec` ya incluye `collect_submodules` para todo `selenium` y sus
+> carpetas `devtools` (`v157`, `v158`, `v159`, `latest`), además de `trio`,
+> `trio-websocket`, `websocket-client` y `wsproto`, y el hook oficial copia
+> `selenium-manager.exe` en `_internal/selenium/webdriver/common/windows/`.
+
 ### 3. Verificar compilación
+
+Autoprueba de WebDriver y dependencias (no abre Chrome ni usa red):
+
+```bat
+dist\EduSync\EduSync.exe --check-deps build_assets\autotest\deps.json
+type build_assets\autotest\deps.json
+```
+
+Debe mostrar `"ok": true`, `"selenium_manager_existe": true` y `"errores": []`.
 
 Autoprueba del modelo IA integrado (funciona sin red y no abre ventanas):
 

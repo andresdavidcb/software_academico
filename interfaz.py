@@ -12,7 +12,6 @@ from pathlib import Path
 from tkinter import messagebox
 
 from cargar_docentes import CargadorDocentesSGES
-from cargar_docentes import CargadorDocentesSGES
 from consolidados_sges import GeneradorConsolidadoFinal
 from generar_reporte_simat import GeneradorReportesSimat
 from matriculas_masivas import MatriculadorMasivo
@@ -23,6 +22,8 @@ from simat.configuracion import (
     guardar_credenciales_portal,
     obtener_configuracion,
     obtener_credenciales_portal,
+    obtener_pendientes_configuracion,
+    ruta_carpeta_modelo,
 )
 from simat.entorno import cargar_env
 from simat.estado import formatear_fecha_estado, marcar_proceso_completado, obtener_estado_procesos
@@ -217,7 +218,7 @@ class EduSyncApp(tk.Tk):
                 ("sincronizacion_sges", "Sincronización matrículas SGES", "Conecta con SGES y valida/configura el año escolar para sincronización.", self._sincronizar_matriculas_sges, True),
             ],
         }
-        self.selected_menu = tk.StringVar(value="fin")
+        self.selected_menu = tk.StringVar(value="config")
         self.status_var = tk.StringVar(value="Listo para iniciar sesión.")
         self.user_var = tk.StringVar(value="")
         self.user_name = ""
@@ -435,6 +436,19 @@ class EduSyncApp(tk.Tk):
             btn.pack(fill="x", padx=12, pady=4)
             self.menu_buttons[item.key] = btn
 
+        self.menu_hint_var = tk.StringVar(value="")
+        self.menu_hint_label = tk.Label(
+            sidebar,
+            textvariable=self.menu_hint_var,
+            bg=self.colors["sidebar"],
+            fg="#FCD34D",
+            font=("Segoe UI", 8),
+            justify="left",
+            anchor="w",
+            wraplength=235,
+        )
+        self.menu_hint_label.pack(fill="x", padx=20, pady=(8, 4))
+
         # Footer sidebar
         side_footer = tk.Frame(sidebar, bg=self.colors["sidebar"], padx=18, pady=18)
         side_footer.pack(side="bottom", fill="x")
@@ -584,19 +598,119 @@ class EduSyncApp(tk.Tk):
     def show_app(self) -> None:
         self.login_view.pack_forget()
         self.app_view.pack(fill="both", expand=True)
-        self.select_menu("fin")
+        inicial = "config" if not self._configuracion_completa_segura() else "fin"
+        self.select_menu(inicial)
+
+    # ------------------- Bloqueo de menús por configuración ------------------- #
+    def _pendientes_config_segura(self) -> list[tuple[str, str]]:
+        try:
+            return obtener_pendientes_configuracion()
+        except Exception:
+            return [("Configuración", "No se pudo leer la configuración local")]
+
+    def _configuracion_completa_segura(self) -> bool:
+        return not self._pendientes_config_segura()
+
+    @staticmethod
+    def _pendientes_config_texto(pendientes: list[tuple[str, str]]) -> str:
+        agrupados: dict[str, list[str]] = {}
+        for seccion, campo in pendientes:
+            agrupados.setdefault(seccion, []).append(campo)
+        return "; ".join(f"{sec}: {', '.join(cams)}" for sec, cams in agrupados.items())
+
+    def _pintar_menu_lateral(self, completa: bool | None = None) -> None:
+        buttons = self.__dict__.get("menu_buttons") or {}
+        items = {m.key: m.label for m in (self.__dict__.get("menu_items") or [])}
+        sel_var = self.__dict__.get("selected_menu")
+        seleccionado = sel_var.get() if sel_var is not None else ""
+        if completa is None:
+            completa = self._configuracion_completa_segura()
+        for k, btn in buttons.items():
+            bloqueado = k != "config" and not completa
+            activo = k == seleccionado
+            etiqueta = items.get(k, k)
+            texto = f"{etiqueta} (bloqueado)" if bloqueado else etiqueta
+            bg = self.colors["sidebar_alt"] if activo else self.colors["sidebar"]
+            fg = self.colors["white"] if activo else "#D7E6F3"
+            if bloqueado and not activo:
+                fg = "#8DA2B8"
+            btn.config(
+                text=texto,
+                bg=bg,
+                fg=fg,
+                activebackground=(
+                    self.colors["sidebar"] if bloqueado else self.colors["sidebar_alt"]
+                ),
+                activeforeground=(
+                    "#8DA2B8" if bloqueado else self.colors["white"]
+                ),
+                cursor="arrow" if bloqueado else "hand2",
+            )
+        hint = self.__dict__.get("menu_hint_var")
+        if hint is not None:
+            if completa:
+                hint.set("")
+            else:
+                hint.set(
+                    "Menús bloqueados: completa y guarda Configuración para habilitarlos."
+                )
+
+    def _esta_en_config_renderizada(self) -> bool:
+        btn = self.__dict__.get("btn_guardar_config")
+        if self.selected_menu.get() != "config" or btn is None:
+            return False
+        try:
+            return bool(btn.winfo_exists())
+        except Exception:
+            return False
+
+    def _manejar_menu_bloqueado(
+        self, pendientes: list[tuple[str, str]] | None = None
+    ) -> None:
+        if pendientes is None:
+            pendientes = self._pendientes_config_segura()
+        completa = not pendientes
+        if not completa and not self._esta_en_config_renderizada():
+            self.selected_menu.set("config")
+            self._pintar_menu_lateral(completa=False)
+            self._render_menu_content("config")
+            pendientes = self._pendientes_config_segura()
+        else:
+            self._pintar_menu_lateral(completa=completa)
+            self._actualizar_aviso_configuracion(pendientes)
+
+        if pendientes:
+            mostrar_tab = self.__dict__.get("_config_mostrar_pestana")
+            if mostrar_tab is not None:
+                try:
+                    mostrar_tab(pendientes[0][0])
+                except Exception:
+                    pass
+            self.status_var.set(
+                "Completa y guarda Configuración para habilitar los demás menús."
+            )
+            self._mostrar_mensaje_config(
+                "Debes completar Configuración antes de entrar a otros menús.",
+                "warning",
+                ms=5000,
+            )
 
     def select_menu(self, key: str) -> None:
+        pendientes = self._pendientes_config_segura()
+        completa = not pendientes
+        if key != "config" and not completa:
+            self._manejar_menu_bloqueado(pendientes)
+            return
         self.selected_menu.set(key)
-        for k, btn in self.menu_buttons.items():
-            active = k == key
-            btn.config(
-                bg=self.colors["sidebar_alt"] if active else self.colors["sidebar"],
-                fg=self.colors["white"] if active else "#D7E6F3",
-            )
+        self._pintar_menu_lateral(completa=completa)
         self._render_menu_content(key)
 
     def _render_menu_content(self, key: str) -> None:
+        # Protección adicional: ningún refresco interno abre menús bloqueados.
+        if key != "config" and not self._configuracion_completa_segura():
+            key = "config"
+            self.selected_menu.set("config")
+            self._pintar_menu_lateral()
         for w in self.actions_frame.winfo_children():
             w.destroy()
         self.action_buttons = []
@@ -623,6 +737,7 @@ class EduSyncApp(tk.Tk):
             self.header_title.config(text="Configuración")
             self.header_subtitle.config(text="Administra los datos locales de la institución y los accesos a portales.")
             self.content_title.config(text="Configuración de la institución")
+            self.content_desc.config(text="Completa los campos y pulsa Guardar para habilitar los demás menús.")
 
             self._render_configuracion()
             self.status_var.set(f"Sección activa: {self.header_title.cget('text')}")
@@ -762,6 +877,8 @@ class EduSyncApp(tk.Tk):
             return
         self.user_name = ""
         self.user_var.set("")
+        self.process_states = {}
+        self.selected_menu.set("config")
         self.show_login()
 
     # ----------------------------- Acciones ----------------------------- #
@@ -929,9 +1046,25 @@ class EduSyncApp(tk.Tk):
             cuerpo.pack(fill="x")
             return cuerpo
 
+        # Aviso fijo de campos obligatorios pendientes (no es mensaje temporal).
+        self._config_aviso_label = tk.Label(
+            outer,
+            text="",
+            bg="#FEF3C7",
+            fg="#92400E",
+            font=("Segoe UI", 9, "bold"),
+            justify="left",
+            anchor="w",
+            wraplength=640,
+            padx=12,
+            pady=8,
+        )
+        self._config_aviso_visible = False
+
         # Barra de pestañas
         barra = tk.Frame(outer, bg=self.colors["card"])
         barra.pack(fill="x", pady=(0, 10))
+        self._config_barra_pestana = barra
         paneles: dict[str, tk.Frame] = {}
         botones_pestana: dict[str, tk.Button] = {}
 
@@ -990,6 +1123,8 @@ class EduSyncApp(tk.Tk):
             bg=self.colors["card"],
             fg=self.colors["success"],
             font=("Segoe UI", 9, "bold"),
+            justify="left",
+            wraplength=420,
         )
         self.config_msg_label.pack(side="left", padx=(14, 0))
 
@@ -1139,8 +1274,51 @@ class EduSyncApp(tk.Tk):
         )
 
 
-
+        self._config_mostrar_pestana = mostrar_pestana
         mostrar_pestana("Datos institucionales")
+        self._actualizar_aviso_configuracion()
+
+    @staticmethod
+    def _pendientes_config_multilinea(pendientes: list[tuple[str, str]]) -> str:
+        agrupados: dict[str, list[str]] = {}
+        for seccion, campo in pendientes:
+            agrupados.setdefault(seccion, []).append(campo)
+        return "\n".join(
+            f"• {sec}: {', '.join(cams)}" for sec, cams in agrupados.items()
+        )
+
+    def _actualizar_aviso_configuracion(
+        self, pendientes: list[tuple[str, str]] | None = None
+    ) -> None:
+        label = self.__dict__.get("_config_aviso_label")
+        if label is None:
+            return
+        try:
+            if not label.winfo_exists():
+                return
+        except Exception:
+            return
+
+        if pendientes is None:
+            pendientes = self._pendientes_config_segura()
+
+        if pendientes:
+            label.configure(
+                text=(
+                    "Para desbloquear los demás menús, completa y pulsa Guardar en:\n"
+                    + self._pendientes_config_multilinea(pendientes)
+                )
+            )
+            if not self.__dict__.get("_config_aviso_visible"):
+                barra = self.__dict__.get("_config_barra_pestana")
+                if barra is not None:
+                    label.pack(fill="x", pady=(0, 10), before=barra)
+                else:
+                    label.pack(fill="x", pady=(0, 10))
+                self._config_aviso_visible = True
+        else:
+            label.pack_forget()
+            self._config_aviso_visible = False
 
     def _mostrar_mensaje_config(self, mensaje: str, tipo: str = "success", ms: int = 5000) -> None:
         """Muestra un mensaje temporal en Configuración (se oculta automáticamente)."""
@@ -1149,6 +1327,8 @@ class EduSyncApp(tk.Tk):
         color = self.colors.get("success", "#166534")
         if tipo == "danger":
             color = self.colors.get("danger", "#dc2626")
+        elif tipo == "warning":
+            color = "#B45309"
         elif tipo == "muted":
             color = self.colors.get("muted", "#64748b")
 
@@ -1192,7 +1372,7 @@ class EduSyncApp(tk.Tk):
         if not ruta:
             return ""
         origen = Path(ruta)
-        destino = Path("modelo") / "firma_digital.png"
+        destino = ruta_carpeta_modelo() / "firma_digital.png"
         try:
             # Si ya es el archivo destino, conservarlo.
             if origen.resolve() == destino.resolve():
@@ -1261,7 +1441,7 @@ class EduSyncApp(tk.Tk):
             # Procesa en el momento de selección: quita fondo cuando aplica y
             # recorta al área visible de la firma. Guarda un PNG temporal para
             # previsualizar y para que "Guardar" lo copie al modelo.
-            tmp_dir = Path("modelo") / ".tmp"
+            tmp_dir = ruta_carpeta_modelo() / ".tmp"
             destino_tmp = tmp_dir / "firma_digital_seleccionada.png"
             procesada, info = procesar_imagen_seleccionada(ruta, destino_tmp)
             ruta_final = str(procesada)
@@ -1288,11 +1468,12 @@ class EduSyncApp(tk.Tk):
 
     def _guardar_configuracion(self) -> None:
         try:
+            ruta_firma = self._ruta_firma_guardada()
             guardar_configuracion(
                 nombre_institucion=self.cfg_nombre_institucion.get() or "",
                 documento_identificacion=self.cfg_documento_institucion.get() or "",
                 nombre_rector=self.cfg_nombre_rector.get() or "",
-                firma_digital=self._ruta_firma_guardada(),
+                firma_digital=ruta_firma,
             )
             guardar_credenciales_portal(
                 "SGES",
@@ -1315,9 +1496,39 @@ class EduSyncApp(tk.Tk):
             self._mostrar_mensaje_config("No se pudo guardar la configuración. Intenta de nuevo.", "danger", ms=5000)
             messagebox.showerror("Error", "No se pudo guardar la configuración. Intenta de nuevo.")
             return
-        self.status_var.set("Configuración guardada.")
+
+        self._firma_digital_ruta = ruta_firma
+        pendientes = self._pendientes_config_segura()
+        completa = not pendientes
+        self._pintar_menu_lateral(completa=completa)
+        self._actualizar_aviso_configuracion(pendientes)
+
+        if not completa:
+            self.status_var.set(
+                "Configuración guardada parcialmente. Faltan datos para habilitar los menús."
+            )
+            self._mostrar_mensaje_config(
+                "Guardado, pero aún faltan datos obligatorios.", "warning", ms=5000
+            )
+            messagebox.showwarning(
+                "Faltan datos obligatorios",
+                "Se guardó lo diligenciado, pero los demás menús seguirán bloqueados hasta completar:\n\n"
+                + self._pendientes_config_multilinea(pendientes),
+            )
+            mostrar_tab = self.__dict__.get("_config_mostrar_pestana")
+            if mostrar_tab is not None and pendientes:
+                try:
+                    mostrar_tab(pendientes[0][0])
+                except Exception:
+                    pass
+            return
+
+        self.status_var.set("Configuración guardada. Todos los menús están habilitados.")
         self._mostrar_mensaje_config("Configuración guardada.", "success", ms=5000)
-        messagebox.showinfo("Configuración guardada", "La configuración se guardó correctamente.")
+        messagebox.showinfo(
+            "Configuración guardada",
+            "La configuración se guardó correctamente. Ya puedes acceder a todos los menús.",
+        )
     def _obtener_docentes_sges(self) -> None:
         if not self._confirmar_reejecucion("docentes_sges"):
             return
@@ -1457,6 +1668,9 @@ class EduSyncApp(tk.Tk):
     def _iniciar_proceso(
         self, proceso: object, mensaje_estado: str = "", proceso_id: str | None = None
     ) -> None:
+        if not self._configuracion_completa_segura():
+            self._manejar_menu_bloqueado()
+            return
         self._set_actions_state(False)
         if mensaje_estado:
             self.status_var.set(mensaje_estado)

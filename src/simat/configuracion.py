@@ -33,6 +33,11 @@ def ruta_base_datos() -> Path:
     return _obtener_ruta_modelo() / "edusync.db"
 
 
+def ruta_carpeta_modelo() -> Path:
+    """Carpeta pública ``modelo/`` (junto al ejecutable o al proyecto)."""
+    return _obtener_ruta_modelo()
+
+
 def _proteger_dpapi(texto_plano: str) -> str:
     """Cifra un texto con DPAPI (usuario actual de Windows) y devuelve base64."""
     if not texto_plano:
@@ -290,6 +295,106 @@ def guardar_credenciales_portal(
                 (url.strip(), usuario.strip(), protegido, ahora, portal),
             )
         conexion.commit()
+
+
+# ------------------- Completitud de configuración obligatoria ------------------- #
+
+PESTA_DATOS_INST = "Datos institucionales"
+PESTA_SIMAT = "SIMAT"
+PESTA_SGES = "SGES"
+PESTA_HUMANO = "Humano en línea"
+
+
+def _archivo_firma_existe(ruta: str) -> bool:
+    texto = (ruta or "").strip()
+    if not texto:
+        return False
+    p = Path(texto)
+    if p.is_absolute():
+        candidatos = [p]
+    else:
+        # Rutas relativas se interpretan respecto a la carpeta modelo de EduSync
+        # (no respecto al directorio de trabajo desde el que se abrió la app).
+        carpeta_modelo = _obtener_ruta_modelo()
+        candidatos = [
+            carpeta_modelo / p.name,
+            carpeta_modelo / p,
+            carpeta_modelo.parent / p,
+        ]
+    for candidato in candidatos:
+        try:
+            if candidato.is_file():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def evaluar_pendientes_configuracion(
+    institucion: ConfiguracionInstitucion,
+    credenciales: dict[str, CredencialesPortal],
+    *,
+    firma_existe: bool,
+) -> list[tuple[str, str]]:
+    """Devuelve lista de (pestaña, campo) obligatorios aún sin diligenciar."""
+    pendientes: list[tuple[str, str]] = []
+
+    def lleno(valor: str | None) -> bool:
+        return bool((valor or "").strip())
+
+    if not lleno(institucion.nombre):
+        pendientes.append((PESTA_DATOS_INST, "Nombre de la institución"))
+    if not lleno(institucion.documento_identificacion):
+        pendientes.append((PESTA_DATOS_INST, "Documento de identificación"))
+    if not lleno(institucion.nombre_rector):
+        pendientes.append((PESTA_DATOS_INST, "Nombre del rector"))
+    if not lleno(institucion.firma_digital) or not firma_existe:
+        pendientes.append((PESTA_DATOS_INST, "Firma digital"))
+
+    simat = credenciales.get("SIMAT") or CredencialesPortal("SIMAT", "", "", "")
+    if not lleno(simat.usuario):
+        pendientes.append((PESTA_SIMAT, "Usuario"))
+    if not lleno(simat.contrasena):
+        pendientes.append((PESTA_SIMAT, "Contraseña"))
+
+    sges = credenciales.get("SGES") or CredencialesPortal("SGES", "", "", "")
+    if not lleno(sges.url):
+        pendientes.append((PESTA_SGES, "Página web"))
+    if not lleno(sges.usuario):
+        pendientes.append((PESTA_SGES, "Usuario"))
+    if not lleno(sges.contrasena):
+        pendientes.append((PESTA_SGES, "Contraseña"))
+
+    humano = credenciales.get("HUMANO") or CredencialesPortal("HUMANO", "", "", "")
+    if not lleno(humano.usuario):
+        pendientes.append((PESTA_HUMANO, "Documento de identidad"))
+    if not lleno(humano.contrasena):
+        pendientes.append((PESTA_HUMANO, "Contraseña"))
+
+    return pendientes
+
+
+def obtener_pendientes_configuracion() -> list[tuple[str, str]]:
+    """Lee la configuración guardada en BD local y lista lo que falta por llenar."""
+    institucion = obtener_configuracion()
+    credenciales: dict[str, CredencialesPortal] = {}
+    for portal in ("SIMAT", "SGES", "HUMANO"):
+        try:
+            credenciales[portal] = obtener_credenciales_portal(portal)
+        except Exception:
+            # Si la contraseña guardada ya no se puede descifrar (otro usuario de
+            # Windows o BD copiada), se considera pendiente para volver a digitarla.
+            credenciales[portal] = CredencialesPortal(portal, "", "", "")
+    return evaluar_pendientes_configuracion(
+        institucion,
+        credenciales,
+        firma_existe=_archivo_firma_existe(institucion.firma_digital),
+    )
+
+
+def configuracion_esta_completa() -> bool:
+    """True cuando todos los campos obligatorios están guardados y vigentes."""
+    return not obtener_pendientes_configuracion()
 
 
 # ------------------------- Estado de procesos (migrado a DB) ------------------------- #
