@@ -6,7 +6,7 @@ solo lleva la dirección del proyecto y la llave pública
 
 ## Puesta en marcha (una sola vez)
 
-1. Crear las tablas y la función de acceso:
+1. Crear las tablas y las funciones de acceso (repetir si cambia algo en `supabase/`):
 
    ```powershell
    python scripts/administrar_supabase.py aplicar
@@ -34,10 +34,20 @@ En EduSync la persona escribe solo `<usuario>`.
 
 ## Suspender o reactivar
 
+El `superadmin` tiene un menú propio, sin los procesos: **Perfil de usuario** (por ahora solo
+el formulario) y **Usuarios**. En **Usuarios** se elige la cuenta y se pulsa **Suspender cuenta** o **Reactivar cuenta**. Nadie puede suspender su propia cuenta,
+y el servidor rechaza la petición si quien la hace no es un superadmin activo.
+
+También se puede hacer desde el equipo de desarrollo:
+
 ```powershell
 python scripts/administrar_supabase.py perfil <usuario> --estado suspended
 python scripts/administrar_supabase.py perfil <usuario> --estado active
 ```
 
-El bloqueo se aplica en el siguiente inicio de sesión. También impiden entrar una
-`due_date` vencida en `perfiles` y una institución que no esté `activa`.
+El acceso se comprueba al iniciar sesión y antes de cada proceso. Si la cuenta se suspendió
+con EduSync abierto, el proceso no empieza y se vuelve al inicio de sesión; un proceso que
+ya estaba en marcha termina. Sin conexión con el servidor no se inician procesos.
+
+También impiden entrar una `due_date` vencida en `perfiles` y una institución que no esté
+`activa`.

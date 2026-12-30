@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from simat import auth
-from simat.auth import AuthError, autenticar_usuario
+from simat.auth import AccesoDenegadoError, AuthError, autenticar_usuario, consultar_acceso
 
 CONTEXTO = {
     "username": "andrew",
@@ -97,6 +97,46 @@ def test_sin_perfil_o_sin_servicio_no_entra(servidor, respuesta, mensaje) -> Non
     servidor[0]["mi_contexto"] = respuesta
     with pytest.raises(AuthError, match=mensaje):
         autenticar_usuario("andrew", "x")
+
+
+def test_suspension_se_detecta_con_la_sesion_abierta(servidor) -> None:
+    sesion = autenticar_usuario("andrew", "x").sesion
+    assert consultar_acceso(sesion)["username"] == "andrew"
+    servidor[0]["mi_contexto"] = (200, CONTEXTO | {"user_state": "suspended"})
+    with pytest.raises(AccesoDenegadoError, match="inhabilitada"):
+        consultar_acceso(sesion)
+    # Un fallo del servidor no significa que la cuenta esté suspendida.
+    servidor[0]["mi_contexto"] = (503, None)
+    with pytest.raises(AuthError) as fallo:
+        consultar_acceso(sesion)
+    assert not isinstance(fallo.value, AccesoDenegadoError)
+
+
+def test_sesion_vencida_se_renueva_una_vez(monkeypatch) -> None:
+    llamadas = []
+
+    def falso(metodo, ruta, cuerpo=None, token=None):
+        llamadas.append((ruta, cuerpo, token))
+        if "refresh_token" in ruta:
+            return 200, {"access_token": "nuevo", "refresh_token": "r2"}
+        return (200, "ok") if token == "nuevo" else (401, {})
+
+    monkeypatch.setattr(auth, "_http_json", falso)
+    sesion = auth.SesionServidor("viejo", "r1")
+    assert sesion.llamar("mi_contexto") == (200, "ok")
+    assert llamadas[1][1] == {"refresh_token": "r1"}
+    sesion.llamar("mi_contexto")
+    assert len(llamadas) == 4
+
+
+@pytest.mark.parametrize("estado,denegado", [(400, True), (500, False)])
+def test_sesion_que_no_se_puede_renovar(monkeypatch, estado, denegado) -> None:
+    monkeypatch.setattr(
+        auth, "_http_json", lambda m, ruta, *a: (estado if "refresh" in ruta else 401, {})
+    )
+    with pytest.raises(AuthError) as fallo:
+        auth.SesionServidor("viejo", "r1").llamar("mi_contexto")
+    assert isinstance(fallo.value, AccesoDenegadoError) is denegado
 
 
 def test_env_no_permite_saltarse_el_login(servidor, monkeypatch) -> None:

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from componentes import Dialogos, etiqueta_estado_realizado
-from modelo_procesos import ModeloProcesos
+from modelo_procesos import AccesoDenegadoError, AuthError, ModeloProcesos
 from textos import TextosProcesos
 
 
@@ -53,6 +53,7 @@ class CallbacksProceso:
     refrescar_actual: Callable[[], None]
     al_menu_bloqueado: Callable[[], None]
     set_acciones_estado: Callable[[bool], None]
+    al_acceso_denegado: Callable[[str], None]
 
 
 class ControladorMenuBase(ABC):
@@ -142,7 +143,16 @@ class ControladorProcesoBase(ControladorMenuBase):
             al_exito=self._mostrar_exito,
             al_error=self._mostrar_error,
             al_finalizar=self._finalizar_proceso,
+            al_sin_acceso=self._mostrar_sin_acceso,
         )
+
+    def _mostrar_sin_acceso(self, error: AuthError) -> None:
+        """Cuenta suspendida: vuelve al inicio de sesión. Sin conexión: solo avisa."""
+        if isinstance(error, AccesoDenegadoError):
+            self.callbacks.al_acceso_denegado(str(error))
+            return
+        self.callbacks.establecer_estado(TextosProcesos.SIN_COMPROBAR_STATUS)
+        self.dialogos.error(TextosProcesos.SIN_COMPROBAR_TITULO, str(error))
 
     def _mostrar_error(self) -> None:
         self.callbacks.establecer_estado(TextosProcesos.ERROR_STATUS)

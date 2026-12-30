@@ -27,8 +27,13 @@ sys.path.insert(0, str(RAIZ / "src"))
 from simat.auth import _http_json, correo_de_usuario  # noqa: E402
 from simat.entorno import cargar_env  # noqa: E402
 
-SQL = RAIZ / "supabase" / "01_login_seguro.sql"
+SQL = sorted((RAIZ / "supabase").glob("[0-9]*.sql"))
 TABLAS_CERRADAS = ("perfiles", "instituciones", "users")
+FUNCIONES = {
+    "mi_contexto": {},
+    "admin_listar_usuarios": {},
+    "admin_cambiar_estado": {"p_username": "", "p_estado": ""},
+}
 
 
 def _conectar():
@@ -42,9 +47,10 @@ def _conectar():
 
 
 def aplicar() -> int:
-    """Crea tablas y función en una sola transacción: o todo, o nada."""
+    """Crea tablas y funciones en una sola transacción: o todo, o nada."""
     with _conectar() as conexion:
-        conexion.execute(SQL.read_text(encoding="utf-8"))
+        for archivo in SQL:
+            conexion.execute(archivo.read_text(encoding="utf-8"))
         abiertas = [
             tabla
             for tabla in TABLAS_CERRADAS
@@ -59,7 +65,7 @@ def aplicar() -> int:
             conexion.rollback()
             print("No se aplicó nada: quedarían tablas abiertas:", ", ".join(abiertas))
             return 1
-    print("Listo: tablas y función creadas, sin acceso directo con la llave pública.")
+    print("Listo: tablas y funciones creadas, sin acceso directo con la llave pública.")
     return 0
 
 
@@ -108,11 +114,12 @@ def verificar() -> int:
         estado, datos = _http_json("GET", f"/rest/v1/{tabla}?select=*&limit=1")
         if estado == 200 and datos:
             problemas.append(f"la tabla {tabla} se puede leer sin iniciar sesión")
-    estado, _ = _http_json("POST", "/rest/v1/rpc/mi_contexto", {})
-    if estado == 200:
-        problemas.append("mi_contexto() responde sin iniciar sesión")
-    elif estado == 404:
-        problemas.append("mi_contexto() no existe: falta ejecutar 'aplicar'")
+    for funcion, cuerpo in FUNCIONES.items():
+        estado, _ = _http_json("POST", f"/rest/v1/rpc/{funcion}", cuerpo)
+        if estado == 404:
+            problemas.append(f"{funcion}() no existe: falta ejecutar 'aplicar'")
+        elif estado not in (401, 403):
+            problemas.append(f"{funcion}() responde sin iniciar sesión (código {estado})")
     estado, ajustes = _http_json("GET", "/auth/v1/settings")
     if estado != 200 or not ajustes.get("disable_signup"):
         problemas.append("el registro público está abierto (Authentication > Sign In / Providers)")

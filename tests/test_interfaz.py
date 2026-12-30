@@ -84,6 +84,17 @@ class _ModeloConfigFake:
         return not self.pendientes
 
 
+class _SesionFake:
+    """Sesión del servidor con una cuenta vigente, salvo que se indique lo contrario."""
+
+    def __init__(self, **cambios):
+        self.contexto = {"username": "andre", "user_state": "active", **cambios}
+
+    def llamar(self, funcion, cuerpo=None):
+        assert funcion == "mi_contexto"
+        return 200, self.contexto
+
+
 def _callbacks_mock() -> CallbacksProceso:
     return CallbacksProceso(
         programar_ui=lambda cb: cb(),
@@ -92,12 +103,15 @@ def _callbacks_mock() -> CallbacksProceso:
         refrescar_actual=Mock(),
         al_menu_bloqueado=Mock(),
         set_acciones_estado=Mock(),
+        al_acceso_denegado=Mock(),
     )
 
 
 def _fabrica_modelos_procesos() -> ModeloProcesos:
     _HiloFake.instancias.clear()
-    return ModeloProcesos(fabrica_hilo=_HiloFake)
+    modelo = ModeloProcesos(fabrica_hilo=_HiloFake)
+    modelo.sesion = _SesionFake()
+    return modelo
 
 
 # ----------------------- Estructura MVC y textos ----------------------- #
@@ -215,6 +229,9 @@ def test_menu_principal_sigue_el_orden_de_trabajo() -> None:
         ("docentes", "Nómina docentes"),
         ("fin", "Fin año escolar"),
         ("inicio", "Inicio año escolar"),
+        # Menú propio de superadmin.
+        ("perfil", "Perfil de usuario"),
+        ("usuarios", "Usuarios"),
     ]
 
 
@@ -422,6 +439,38 @@ def test_iniciar_proceso_no_ejecuta_si_falta_configuracion() -> None:
     callbacks.al_menu_bloqueado.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "respuesta,cierra_sesion",
+    [("suspendida", True), ("sin_red", False), ("sin_sesion", True)],
+)
+def test_proceso_no_se_ejecuta_si_la_cuenta_no_esta_vigente(respuesta, cierra_sesion) -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    if respuesta == "suspendida":
+        modelo_proc.sesion = _SesionFake(user_state="suspended")
+    elif respuesta == "sin_red":
+        modelo_proc.sesion = Mock()
+        modelo_proc.sesion.llamar.side_effect = AuthError("sin conexión")
+    else:
+        modelo_proc.sesion = None
+    callbacks, dialogos, proceso = _callbacks_mock(), Mock(), Mock()
+    ctrl = InicioControlador(
+        modelo=InicioModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=callbacks,
+    )
+    ctrl.iniciar_proceso(proceso, "Ejecutando...", proceso_id="reportes_simat")
+    _HiloFake.instancias[0].target()
+
+    proceso.ejecutar.assert_not_called()
+    dialogos.info.assert_not_called()
+    callbacks.set_acciones_estado.assert_called_with(True)
+    assert callbacks.al_acceso_denegado.called is cierra_sesion
+    assert dialogos.error.called is not cierra_sesion
+
+
 # ----------------------- Bloqueo del Menú Principal ----------------------- #
 
 
@@ -538,6 +587,7 @@ def test_show_app_abre_config_si_incompleta_y_fin_si_completa() -> None:
     app.app_view = Mock()
     app.select_menu = Mock()
     app._configuracion_completa_segura = Mock(return_value=False)
+    app.menu_controlador = Mock(keys_visibles=TextosMenuPrincipal.KEYS_USUARIO)
 
     app.show_app()
     app.select_menu.assert_called_once_with("config")
@@ -546,6 +596,24 @@ def test_show_app_abre_config_si_incompleta_y_fin_si_completa() -> None:
     app._configuracion_completa_segura.return_value = True
     app.show_app()
     app.select_menu.assert_called_once_with("fin")
+
+    # Superadmin no depende de la configuración de la institución.
+    app.select_menu.reset_mock()
+    app.menu_controlador.keys_visibles = TextosMenuPrincipal.KEYS_SUPERADMIN
+    app.show_app()
+    app.select_menu.assert_called_once_with("usuarios")
+
+
+@pytest.mark.parametrize(
+    "texto,en_ejecucion", [(TextosProcesos.PROXIMAMENTE, False), (TextosProcesos.EJECUTAR, True)]
+)
+def test_proximamente_no_impide_cerrar_sesion(texto, en_ejecucion) -> None:
+    app = object.__new__(interfaz.EduSyncApp)
+    app.controlador_config = Mock(procesando_firma=False)
+    boton = Mock()
+    boton.cget.side_effect = {"state": "disabled", "text": texto}.get
+    app.action_buttons = [boton]
+    assert app._acciones_en_ejecucion() is en_ejecucion
 
 
 # ----------------------- Configuración MVC ----------------------- #

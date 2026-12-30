@@ -7,9 +7,10 @@ comprueba el servidor, y ``mi_contexto()`` indica el rol y si el acceso está vi
 from __future__ import annotations
 
 import json
+import threading
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from simat.supabase_publico import (
@@ -26,15 +27,15 @@ MSG_SIN_CONEXION = (
 )
 
 
-@dataclass(frozen=True)
-class UsuarioApp:
-    username: str
-    estado: str
-    rol: str = "usuario"
+MSG_SESION_VENCIDA = "Tu sesión venció. Inicia sesión de nuevo."
 
 
 class AuthError(RuntimeError):
     """Error de autenticación/conexión, con un mensaje apto para el usuario."""
+
+
+class AccesoDenegadoError(AuthError):
+    """La cuenta ya no puede usar EduSync (a diferencia de un fallo de conexión)."""
 
 
 def _http_json(
@@ -69,8 +70,55 @@ def correo_de_usuario(usuario: str) -> str:
     return usuario if "@" in usuario else f"{usuario}@{DOMINIO_CORREO_INTERNO}"
 
 
-def _iniciar_sesion(usuario: str, contrasena: str) -> str:
-    """Comprueba la contraseña en el servidor y devuelve el token de la sesión."""
+class SesionServidor:
+    """Sesión abierta en Supabase. Solo vive en memoria: nunca se guarda en disco."""
+
+    def __init__(self, token: str, token_renovacion: str = "") -> None:
+        self._token = token
+        self._token_renovacion = token_renovacion
+        self._candado = threading.Lock()
+
+    def llamar(self, funcion: str, cuerpo: dict[str, Any] | None = None) -> tuple[int, Any]:
+        """Ejecuta una función del servidor; renueva la sesión si venció (1 hora)."""
+        ruta = f"/rest/v1/rpc/{funcion}"
+        token = self._token
+        estado, datos = _http_json("POST", ruta, cuerpo or {}, token)
+        if estado != 401:
+            return estado, datos
+        self._renovar(token)
+        estado, datos = _http_json("POST", ruta, cuerpo or {}, self._token)
+        if estado == 401:
+            raise AccesoDenegadoError(MSG_SESION_VENCIDA)
+        return estado, datos
+
+    def _renovar(self, token_vencido: str) -> None:
+        with self._candado:
+            if self._token != token_vencido:
+                return  # Otro hilo ya la renovó; el token de renovación es de un solo uso.
+            estado, datos = _http_json(
+                "POST",
+                "/auth/v1/token?grant_type=refresh_token",
+                {"refresh_token": self._token_renovacion},
+            )
+            if estado == 200 and isinstance(datos, dict) and datos.get("access_token"):
+                self._token = str(datos["access_token"])
+                self._token_renovacion = str(datos.get("refresh_token") or "")
+                return
+            if estado in (400, 401, 403):
+                raise AccesoDenegadoError(MSG_SESION_VENCIDA)
+            raise AuthError(MSG_SIN_CONEXION)
+
+
+@dataclass(frozen=True)
+class UsuarioApp:
+    username: str
+    estado: str
+    rol: str = "usuario"
+    sesion: SesionServidor | None = field(default=None, repr=False, compare=False)
+
+
+def _iniciar_sesion(usuario: str, contrasena: str) -> SesionServidor:
+    """Comprueba la contraseña en el servidor y devuelve la sesión abierta."""
     estado, datos = _http_json(
         "POST",
         "/auth/v1/token?grant_type=password",
@@ -78,7 +126,9 @@ def _iniciar_sesion(usuario: str, contrasena: str) -> str:
     )
     datos = datos if isinstance(datos, dict) else {}
     if estado == 200 and datos.get("access_token"):
-        return str(datos["access_token"])
+        return SesionServidor(
+            str(datos["access_token"]), str(datos.get("refresh_token") or "")
+        )
     if estado == 429:
         raise AuthError("Demasiados intentos. Espera unos minutos e intenta de nuevo.")
     if datos.get("error_code") == "email_not_confirmed":
@@ -90,27 +140,39 @@ def _iniciar_sesion(usuario: str, contrasena: str) -> str:
     raise AuthError(MSG_SIN_CONEXION)
 
 
+def consultar_acceso(sesion: SesionServidor) -> dict[str, Any]:
+    """Devuelve el contexto de la persona, o ``AccesoDenegadoError`` si no puede entrar."""
+    estado, contexto = sesion.llamar("mi_contexto")
+    if estado != 200:
+        raise AuthError(MSG_SIN_CONEXION)
+    if not isinstance(contexto, dict) or not contexto.get("username"):
+        raise AccesoDenegadoError(
+            "Tu usuario no tiene acceso a EduSync. Contacta al administrador."
+        )
+    if contexto.get("user_state") != "active":
+        raise AccesoDenegadoError("Tu cuenta está inhabilitada. Contacta al administrador.")
+    if contexto.get("institucion_estado") not in (None, "activa"):
+        raise AccesoDenegadoError(
+            "El acceso de tu institución está suspendido. Contacta al administrador."
+        )
+    if contexto.get("vencida"):
+        raise AccesoDenegadoError(
+            "La licencia de tu cuenta está vencida. Contacta al administrador."
+        )
+    return contexto
+
+
 def autenticar_usuario(username: str, password: str) -> UsuarioApp:
     """Valida usuario, contraseña y vigencia del acceso."""
     usuario = (username or "").strip()
     if not usuario or not password:
         raise AuthError("Ingresa usuario y contraseña.")
 
-    token = _iniciar_sesion(usuario, password)
-    estado, contexto = _http_json("POST", "/rest/v1/rpc/mi_contexto", {}, token)
-    if estado != 200:
-        raise AuthError(MSG_SIN_CONEXION)
-    if not isinstance(contexto, dict) or not contexto.get("username"):
-        raise AuthError("Tu usuario no tiene acceso a EduSync. Contacta al administrador.")
-    if contexto.get("user_state") != "active":
-        raise AuthError("Tu cuenta está inhabilitada. Contacta al administrador.")
-    if contexto.get("institucion_estado") not in (None, "activa"):
-        raise AuthError("El acceso de tu institución está suspendido. Contacta al administrador.")
-    if contexto.get("vencida"):
-        raise AuthError("La licencia de tu cuenta está vencida. Contacta al administrador.")
-
+    sesion = _iniciar_sesion(usuario, password)
+    contexto = consultar_acceso(sesion)
     return UsuarioApp(
         username=str(contexto["username"]),
         estado="active",
         rol=str(contexto.get("rol") or "usuario"),
+        sesion=sesion,
     )

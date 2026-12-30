@@ -10,12 +10,18 @@ from __future__ import annotations
 import sys
 import threading
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from simat.auth import AuthError, autenticar_usuario
+from simat.auth import (
+    AccesoDenegadoError,
+    AuthError,
+    SesionServidor,
+    autenticar_usuario,
+    consultar_acceso,
+)
 from simat.estado import (
     formatear_fecha_estado,
     marcar_proceso_completado,
@@ -51,6 +57,11 @@ class UsuarioSesion:
 
     nombre: str
     rol: str = ""
+    servidor: SesionServidor | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def es_superadmin(self) -> bool:
+        return self.rol == "superadmin"
 
 
 class ModeloAutenticacion:
@@ -60,7 +71,11 @@ class ModeloAutenticacion:
         usuario_db = autenticar_usuario((usuario or "").strip(), contrasena or "")
         if str(usuario_db.estado).strip().lower() not in {"active", "activo"}:
             raise CuentaInhabilitadaError(usuario_db.username)
-        return UsuarioSesion(nombre=usuario_db.username, rol=usuario_db.rol or "")
+        return UsuarioSesion(
+            nombre=usuario_db.username,
+            rol=usuario_db.rol or "",
+            servidor=usuario_db.sesion,
+        )
 
 
 class ModeloProcesos:
@@ -72,6 +87,8 @@ class ModeloProcesos:
 
     def __init__(self, fabrica_hilo: Callable[..., Any] | None = None) -> None:
         self.estados: dict[str, dict[str, Any]] = {}
+        # Sesión con la que se comprueba la cuenta antes de cada proceso.
+        self.sesion: SesionServidor | None = None
         self._fabrica_hilo = fabrica_hilo if fabrica_hilo is not None else threading.Thread
 
     def cargar_estados(self, usuario: str) -> None:
@@ -111,14 +128,34 @@ class ModeloProcesos:
         al_exito: Callable[[str | None], None],
         al_error: Callable[[], None],
         al_finalizar: Callable[[], None],
+        al_sin_acceso: Callable[[AuthError], None],
     ) -> None:
         """Lanza ``proceso.ejecutar(esperar_enter=False)`` en un hilo daemon.
+
+        Antes comprueba en el servidor que la cuenta siga vigente. Si no lo está, o no
+        se puede comprobar, el proceso no se ejecuta y se llama a ``al_sin_acceso``.
 
         ``programar_ui`` recibe un callback y lo agenda en el hilo principal de la
         interfaz (por ejemplo ``lambda cb: ventana.after(0, cb)``).
         """
 
+        sesion = self.sesion
+
         def _trabajo() -> None:
+            try:
+                if sesion is None:
+                    raise AccesoDenegadoError("Inicia sesión para ejecutar procesos.")
+                consultar_acceso(sesion)
+            except AuthError as error:
+                rechazo = error
+                programar_ui(al_finalizar)
+                programar_ui(lambda: al_sin_acceso(rechazo))
+                return
+            except Exception as error:
+                registrar_error(error)
+                programar_ui(al_error)
+                programar_ui(al_finalizar)
+                return
             try:
                 proceso.ejecutar(esperar_enter=False)  # type: ignore[attr-defined]
             except (Exception, SystemExit) as error:
@@ -133,6 +170,7 @@ class ModeloProcesos:
 
 
 __all__ = [
+    "AccesoDenegadoError",
     "AuthError",
     "CuentaInhabilitadaError",
     "ModeloAutenticacion",

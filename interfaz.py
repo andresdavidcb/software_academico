@@ -11,6 +11,8 @@ Estructura de la interfaz:
 - ``menu_inicio.py``: Inicio de año escolar (Modelo + Vista + Controlador).
 - ``menu_docentes.py``: Docentes (Modelo + Vista + Controlador).
 - ``menu_configuracion.py``: Configuración y firma digital (Modelo + Vista + Controlador).
+- ``menu_perfil.py``: Perfil de usuario, solo para superadmin (Vista + Controlador).
+- ``menu_usuarios.py``: Usuarios, solo para superadmin (Modelo + Vista + Controlador).
 
 Capas transversales:
 - ``modelo_procesos.py``: Modelo de autenticación, sesión, estado e hilos de procesos.
@@ -34,7 +36,9 @@ from menu_configuracion import (
 from menu_docentes import DocentesControlador, DocentesModelo
 from menu_finalizacion import FinalizacionControlador, FinalizacionModelo
 from menu_inicio import InicioControlador, InicioModelo
+from menu_perfil import PerfilControlador
 from menu_principal import MenuPrincipalControlador, MenuPrincipalVista
+from menu_usuarios import ModeloUsuarios, UsuariosControlador
 from modelo_procesos import ModeloAutenticacion, ModeloProcesos, UsuarioSesion
 from simat.entorno import cargar_env
 from textos import (
@@ -112,6 +116,7 @@ class EduSyncApp(tk.Tk):
             refrescar_actual=self._refrescar_menu_actual,
             al_menu_bloqueado=lambda: self.menu_controlador.manejar_menu_bloqueado(),
             set_acciones_estado=self._set_actions_state,
+            al_acceso_denegado=self._al_acceso_denegado,
         )
 
         self.controlador_fin = FinalizacionControlador(
@@ -147,11 +152,25 @@ class EduSyncApp(tk.Tk):
             programar_ui=lambda cb: self.after(0, cb),
         )
 
+        self.controlador_perfil = PerfilControlador(
+            colores=self.colors, obtener_usuario=lambda: self.user_name
+        )
+        self.controlador_usuarios = UsuariosControlador(
+            modelo=ModeloUsuarios(),
+            colores=self.colors,
+            dialogos=self.dialogos,
+            establecer_estado=self.status_var.set,
+            programar_ui=lambda cb: self.after(0, cb),
+            al_acceso_denegado=self._al_acceso_denegado,
+        )
+
         for controlador in (
             self.controlador_fin,
             self.controlador_inicio,
             self.controlador_docentes,
             self.controlador_config,
+            self.controlador_perfil,
+            self.controlador_usuarios,
         ):
             self.menu_controlador.registrar(controlador)
 
@@ -273,6 +292,9 @@ class EduSyncApp(tk.Tk):
     def show_app(self) -> None:
         self.login_view.pack_forget()
         self.app_view.pack(fill="both", expand=True)
+        if self.menu_controlador.keys_visibles == TextosMenuPrincipal.KEYS_SUPERADMIN:
+            self.select_menu(TextosMenuPrincipal.KEY_USUARIOS)
+            return
         inicial = (
             TextosMenuPrincipal.KEY_FIN
             if self._configuracion_completa_segura()
@@ -290,6 +312,9 @@ class EduSyncApp(tk.Tk):
             TextosLogin.SESION_INICIADA.format(nombre=sesion.nombre, rol=rol)
         )
         self.status_var.set(TextosLogin.BIENVENIDA.format(nombre=self.user_name))
+        self.modelo_procesos.sesion = sesion.servidor
+        self.controlador_usuarios.modelo.sesion = sesion.servidor
+        self.menu_controlador.establecer_superadmin(sesion.es_superadmin)
         self.modelo_procesos.cargar_estados(self.user_name)
         self.show_app()
 
@@ -300,9 +325,22 @@ class EduSyncApp(tk.Tk):
                 TextosMenuPrincipal.PROCESO_EN_EJECUCION_MSG,
             )
             return
+        self._cerrar_sesion()
+
+    def _al_acceso_denegado(self, mensaje: str) -> None:
+        """La cuenta se suspendió con la aplicación abierta: vuelve al inicio de sesión."""
+        if not self.user_name:
+            return
+        self._cerrar_sesion()
+        self.vista_login.establecer_error(mensaje)
+
+    def _cerrar_sesion(self) -> None:
         self.user_name = ""
         self.user_var.set("")
         self.modelo_procesos.limpiar_estados()
+        self.modelo_procesos.sesion = None
+        self.controlador_usuarios.cerrar_sesion()
+        self.menu_controlador.establecer_superadmin(False)
         self.selected_menu.set(TextosMenuPrincipal.KEY_CONFIG)
         self.show_login()
 
@@ -311,7 +349,12 @@ class EduSyncApp(tk.Tk):
     def _acciones_en_ejecucion(self) -> bool:
         if self.controlador_config.procesando_firma:
             return True
-        return any(str(btn.cget("state")) == tk.DISABLED for btn in self.action_buttons)
+        # "Próximamente" siempre está desactivado: no indica un proceso en marcha.
+        return any(
+            str(btn.cget("state")) == tk.DISABLED
+            and btn.cget("text") != TextosProcesos.PROXIMAMENTE
+            for btn in self.action_buttons
+        )
 
     def _set_actions_state(self, enabled: bool) -> None:
         state = tk.NORMAL if enabled else tk.DISABLED

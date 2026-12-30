@@ -50,6 +50,13 @@ class TextosMenuPrincipal:
     KEY_INICIO = "inicio"
     KEY_DOCENTES = "docentes"
     KEY_CONFIG = "config"
+    KEY_PERFIL = "perfil"
+    KEY_USUARIOS = "usuarios"
+    # No dependen de los datos de la institución: nunca se bloquean.
+    KEYS_SIN_BLOQUEO = (KEY_CONFIG, KEY_PERFIL, KEY_USUARIOS)
+    # Cada rol ve solo su propio menú, en este orden de arriba hacia abajo.
+    KEYS_USUARIO = (KEY_CONFIG, KEY_DOCENTES, KEY_FIN, KEY_INICIO)
+    KEYS_SUPERADMIN = (KEY_PERFIL, KEY_USUARIOS)
 
     ITEM_FIN = ("Fin año escolar", "Procesos de cierre y control del año lectivo.")
     ITEM_INICIO = (
@@ -58,6 +65,8 @@ class TextosMenuPrincipal:
     )
     ITEM_DOCENTES = ("Nómina docentes", "Consulta y carga de docentes desde SGES.")
     ITEM_CONFIG = ("Configuración", "Datos de la institución y credenciales de los portales.")
+    ITEM_PERFIL = ("Perfil de usuario", "Nombre de usuario y contraseña de tu cuenta.")
+    ITEM_USUARIOS = ("Usuarios", "Suspensión y reactivación de cuentas de EduSync.")
 
     PROCESO_EN_EJECUCION_TITULO = "Proceso en ejecución"
     PROCESO_EN_EJECUCION_MSG = "Espera a que finalice el proceso actual antes de cerrar sesión."
@@ -79,6 +88,8 @@ class TextosProcesos:
     ERROR_STATUS = "Ocurrió un error durante la ejecución."
     ERROR_TITULO = "Error"
     ERROR_MENSAJE = "Ops, algo salió mal, intento de nuevo más tarde!"
+    SIN_COMPROBAR_STATUS = "No se pudo comprobar tu cuenta. El proceso no se ejecutó."
+    SIN_COMPROBAR_TITULO = "Sin conexión"
     EXITO_STATUS = "Proceso completado correctamente."
     EXITO_TITULO = "Proceso finalizado"
     EXITO_MENSAJE = "El procedimiento se realizó correctamente"
@@ -170,6 +181,71 @@ class TextosDocentes:
     )
     BOTON_INICIAL = "Obtener docentes SGES"
     STATUS_PROCESO = "Obteniendo docentes desde SGES..."
+
+
+class TextosPerfil:
+    KEY = TextosMenuPrincipal.KEY_PERFIL
+    LABEL, DESCRIPCION_MENU = TextosMenuPrincipal.ITEM_PERFIL
+
+    HEADER = (
+        "Perfil de usuario",
+        "Administra los datos de tu cuenta.",
+        "Datos de la cuenta",
+        "Modifica tu nombre de usuario o solicita una nueva contraseña.",
+    )
+
+    DESC_NOMBRE = "Es el nombre con el que inicias sesión en EduSync."
+    NOMBRE_USUARIO = "Nombre de usuario"
+    GUARDAR = "Guardar"
+    DESC_CONTRASENA = "Solicita una nueva contraseña para tu cuenta."
+    SOLICITAR_CONTRASENA = "Solicitar nueva contraseña"
+    PROXIMAMENTE = "Esta función estará disponible próximamente."
+
+
+class TextosUsuarios:
+    KEY = TextosMenuPrincipal.KEY_USUARIOS
+    LABEL, DESCRIPCION_MENU = TextosMenuPrincipal.ITEM_USUARIOS
+
+    HEADER = (
+        "Usuarios",
+        "Controla quién puede usar EduSync.",
+        "Cuentas de usuario",
+        "Selecciona una cuenta para suspenderla o reactivarla.",
+    )
+
+    COLUMNAS = ("Usuario", "Estado", "Rol", "Vence", "Institución")
+    ROLES = {
+        "superadmin": "Superadministrador",
+        "admin_institucion": "Admin. de institución",
+        "usuario": "Usuario",
+    }
+    ESTADOS = {"active": "Activa", "suspended": "Suspendida", "inactive": "Inactiva"}
+    ESTADO_VENCIDA = "Vencida"
+    CUENTA_PROPIA = "{usuario} (tú)"
+    SIN_VALOR = "—"
+
+    ACTUALIZAR = "Actualizar"
+    SUSPENDER = "Suspender cuenta"
+    REACTIVAR = "Reactivar cuenta"
+
+    CARGANDO = "Cargando usuarios..."
+    GUARDANDO = "Guardando el cambio..."
+    TOTAL = "{total} cuentas registradas."
+    TOTAL_UNA = "1 cuenta registrada."
+    SUSPENDIDA = "La cuenta de {usuario} quedó suspendida."
+    REACTIVADA = "La cuenta de {usuario} quedó activa."
+    AYUDA_PROPIA = "No puedes suspender tu propia cuenta."
+
+    CONFIRMAR_TITULO = "Suspender cuenta"
+    CONFIRMAR_MENSAJE = (
+        "¿Suspender la cuenta de {usuario}?\n\n"
+        "No podrá iniciar sesión ni ejecutar procesos nuevos. "
+        "Puedes reactivarla cuando quieras."
+    )
+
+    ERROR_PERMISO = "Solo un superadministrador activo puede administrar usuarios."
+    ERROR_NO_INSTALADO = "El servidor aún no tiene habilitada la administración de usuarios."
+    ERROR_INESPERADO = "No se pudo completar la operación. Intenta de nuevo."
 
 
 class TextosConfiguracion:

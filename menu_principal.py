@@ -8,6 +8,7 @@ propio de cada opción vive en su archivo específico:
 - ``menu_inicio.py``
 - ``menu_docentes.py``
 - ``menu_configuracion.py``
+- ``menu_perfil.py`` y ``menu_usuarios.py`` (menú propio de superadmin)
 """
 
 from __future__ import annotations
@@ -229,7 +230,7 @@ class MenuPrincipalVista:
         """Refleja en los botones del menú cuáles están habilitados o bloqueados."""
         colores = self.colores
         for key, btn in self.menu_buttons.items():
-            bloqueado = key != TextosMenuPrincipal.KEY_CONFIG and not completa
+            bloqueado = key not in TextosMenuPrincipal.KEYS_SIN_BLOQUEO and not completa
             activo = key == seleccionado
             etiqueta = etiquetas.get(key, key)
             texto = (
@@ -250,6 +251,13 @@ class MenuPrincipalVista:
                 activeforeground=("#8DA2B8" if bloqueado else colores["white"]),
                 cursor="arrow" if bloqueado else "hand2",
             )
+
+    def mostrar_menus(self, keys: tuple[str, ...]) -> None:
+        """Deja visibles solo los botones laterales indicados, en ese orden."""
+        for btn in self.menu_buttons.values():
+            btn.pack_forget()
+        for key in keys:
+            self.menu_buttons[key].pack(fill="x", padx=12, pady=4)
 
     def mostrar_encabezado(self, header: tuple[str, str, str, str]) -> None:
         self.header_title.config(text=header[0])
@@ -284,6 +292,7 @@ class MenuPrincipalControlador:
         self._on_menu_renderizado = on_menu_renderizado
         self.vista: MenuPrincipalVista | None = None
         self.menus: dict[str, ControladorMenuBase] = {}
+        self.keys_visibles = TextosMenuPrincipal.KEYS_USUARIO
 
         self.items: list[MenuItem] = [
             # Orden de trabajo del usuario: de arriba hacia abajo.
@@ -291,10 +300,23 @@ class MenuPrincipalControlador:
             MenuItem(TextosMenuPrincipal.KEY_DOCENTES, *TextosMenuPrincipal.ITEM_DOCENTES),
             MenuItem(TextosMenuPrincipal.KEY_FIN, *TextosMenuPrincipal.ITEM_FIN),
             MenuItem(TextosMenuPrincipal.KEY_INICIO, *TextosMenuPrincipal.ITEM_INICIO),
+            MenuItem(TextosMenuPrincipal.KEY_PERFIL, *TextosMenuPrincipal.ITEM_PERFIL),
+            MenuItem(TextosMenuPrincipal.KEY_USUARIOS, *TextosMenuPrincipal.ITEM_USUARIOS),
         ]
 
     def set_vista(self, vista: MenuPrincipalVista) -> None:
         self.vista = vista
+        self.vista.mostrar_menus(self.keys_visibles)
+
+    def establecer_superadmin(self, es_superadmin: bool) -> None:
+        """Cambia todo el menú según el rol (el servidor también exige el permiso)."""
+        self.keys_visibles = (
+            TextosMenuPrincipal.KEYS_SUPERADMIN
+            if es_superadmin
+            else TextosMenuPrincipal.KEYS_USUARIO
+        )
+        if self.vista is not None:
+            self.vista.mostrar_menus(self.keys_visibles)
 
     def registrar(self, controlador: ControladorMenuBase) -> None:
         """Registra el controlador de una sección del menú principal."""
@@ -333,9 +355,11 @@ class MenuPrincipalControlador:
         if cfg is not None and cfg.procesando_firma:  # type: ignore[attr-defined]
             self._establecer_estado(TextosConfiguracion.FIRMA_PROCESANDO_STATUS)
             return
+        if key not in self.keys_visibles:
+            key = self.keys_visibles[0]
         pendientes = self.modelo_config.pendientes_seguros()
         completa = not pendientes
-        if key != TextosMenuPrincipal.KEY_CONFIG and not completa:
+        if key not in TextosMenuPrincipal.KEYS_SIN_BLOQUEO and not completa:
             self.manejar_menu_bloqueado(pendientes)
             return
         self.selected_menu.set(key)
@@ -364,8 +388,11 @@ class MenuPrincipalControlador:
 
     def renderizar_contenido(self, key: str) -> None:
         # Protección adicional: ningún refresco interno abre menús bloqueados.
-        if key != TextosMenuPrincipal.KEY_CONFIG and not self.modelo_config.esta_completa_seguro():
-            key = TextosMenuPrincipal.KEY_CONFIG
+        if key not in self.keys_visibles or (
+            key not in TextosMenuPrincipal.KEYS_SIN_BLOQUEO
+            and not self.modelo_config.esta_completa_seguro()
+        ):
+            key = self.keys_visibles[0]
             self.selected_menu.set(key)
             self.pintar_lateral()
 
@@ -375,7 +402,7 @@ class MenuPrincipalControlador:
         self.vista.limpiar_acciones()
         controlador = self.menus.get(key)
         if controlador is None:
-            key = TextosMenuPrincipal.KEY_CONFIG
+            key = self.keys_visibles[0]
             self.selected_menu.set(key)
             controlador = self.menus.get(key)
         if controlador is None:
