@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 import tkinter as tk
-from typing import Callable
+from typing import Any, Callable
 
 from componentes import dibujar_logo
 from modelo_procesos import (
@@ -12,6 +13,7 @@ from modelo_procesos import (
     ModeloAutenticacion,
     ModeloProcesos,
     UsuarioSesion,
+    registrar_error,
 )
 from textos import APP_NAME, APP_TAGLINE, TextosLogin
 
@@ -181,10 +183,11 @@ class VistaLogin:
         self.login_error_var.set(mensaje or "")
 
     def establecer_cargando(self, cargando: bool) -> None:
-        self.btn_login.config(state=tk.DISABLED if cargando else tk.NORMAL)
-
-    def refrescar(self) -> None:
-        self.widget_raiz.update_idletasks()
+        self.btn_login.config(
+            state=tk.DISABLED if cargando else tk.NORMAL,
+            text=TextosLogin.BOTON_VALIDANDO if cargando else TextosLogin.BOTON_INGRESAR,
+            disabledforeground=self.colores["white"],
+        )
 
     def limpiar(self) -> None:
         self.establecer_error("")
@@ -206,14 +209,22 @@ class ControladorLogin:
         obtener_vista: Callable[[], VistaLogin],
         establecer_estado: Callable[[str], None],
         al_autenticar: Callable[[UsuarioSesion], None],
+        programar_ui: Callable[[Callable[[], None]], None],
+        fabrica_hilo: Callable[..., Any] | None = None,
     ) -> None:
         self.modelo_auth = modelo_auth
         self.modelo_procesos = modelo_procesos
         self._obtener_vista = obtener_vista
         self._establecer_estado = establecer_estado
         self._al_autenticar = al_autenticar
+        self._programar_ui = programar_ui
+        self._fabrica_hilo = fabrica_hilo if fabrica_hilo is not None else threading.Thread
+        self._validando = False
 
     def intentar_login(self) -> None:
+        """Valida en segundo plano para que la ventana no se congele."""
+        if self._validando:
+            return  # Enter repetido mientras responde el servidor.
         vista = self._obtener_vista()
         usuario = vista.obtener_usuario().strip()
         contrasena = vista.obtener_contrasena()
@@ -221,25 +232,31 @@ class ControladorLogin:
         vista.establecer_error("")
         self._establecer_estado(TextosLogin.VALIDANDO)
         vista.establecer_cargando(True)
-        vista.refrescar()
+        self._validando = True
 
-        sesion: UsuarioSesion | None = None
-        try:
-            sesion = self.modelo_auth.autenticar(usuario, contrasena)
-        except AuthError as error:
-            vista.establecer_error(str(error))
-            self._establecer_estado(TextosLogin.FALLO)
-        except CuentaInhabilitadaError:
-            vista.establecer_error(TextosLogin.CUENTA_INHABILITADA)
-            self._establecer_estado(TextosLogin.FALLO)
-        except Exception:
-            vista.establecer_error(TextosLogin.ERROR_CONEXION)
-            self._establecer_estado(TextosLogin.FALLO)
-        finally:
+        def _trabajo() -> None:
+            sesion: UsuarioSesion | None = None
+            mensaje = ""
             try:
-                vista.establecer_cargando(False)
-            except Exception:
-                pass
+                sesion = self.modelo_auth.autenticar(usuario, contrasena)
+            except AuthError as error:
+                mensaje = str(error)
+            except CuentaInhabilitadaError:
+                mensaje = TextosLogin.CUENTA_INHABILITADA
+            except Exception as error:
+                registrar_error(error)
+                mensaje = TextosLogin.ERROR_CONEXION
+            self._programar_ui(lambda: self._terminar(vista, sesion, mensaje))
 
-        if sesion is not None:
-            self._al_autenticar(sesion)
+        self._fabrica_hilo(target=_trabajo, daemon=True).start()
+
+    def _terminar(
+        self, vista: VistaLogin, sesion: UsuarioSesion | None, mensaje: str
+    ) -> None:
+        self._validando = False
+        vista.establecer_cargando(False)
+        if sesion is None:
+            vista.establecer_error(mensaje)
+            self._establecer_estado(TextosLogin.FALLO)
+            return
+        self._al_autenticar(sesion)

@@ -955,8 +955,17 @@ def test_controlador_login_flujo_exitoso() -> None:
         obtener_vista=lambda: vista,
         establecer_estado=estado,
         al_autenticar=al_autenticar,
+        programar_ui=lambda cb: cb(),
+        fabrica_hilo=_HiloFake,
     )
+    _HiloFake.instancias.clear()
     ctrl.intentar_login()
+    ctrl.intentar_login()  # Enter repetido: no envía otra petición.
+    # Hasta que responde el servidor, la ventana sigue libre y el botón ocupado.
+    al_autenticar.assert_not_called()
+    vista.establecer_cargando.assert_called_once_with(True)
+    assert len(_HiloFake.instancias) == 1
+    _HiloFake.instancias[0].target()
 
     modelo_auth.autenticar.assert_called_once_with("ana", "123")
     vista.establecer_cargando.assert_any_call(True)
@@ -988,8 +997,17 @@ def test_controlador_login_maneja_errores(error, fragmento) -> None:
         obtener_vista=lambda: vista,
         establecer_estado=estado,
         al_autenticar=al_autenticar,
+        programar_ui=lambda cb: cb(),
+        fabrica_hilo=_HiloFake,
     )
+    _HiloFake.instancias.clear()
     ctrl.intentar_login()
+    ctrl.intentar_login()  # Enter repetido: no envía otra petición.
+    # Hasta que responde el servidor, la ventana sigue libre y el botón ocupado.
+    al_autenticar.assert_not_called()
+    vista.establecer_cargando.assert_called_once_with(True)
+    assert len(_HiloFake.instancias) == 1
+    _HiloFake.instancias[0].target()
 
     vista.establecer_error.assert_any_call(fragmento)
     estado.assert_any_call(TextosLogin.FALLO)

@@ -55,7 +55,36 @@ py -3.13 -m venv .venv313
 .venv313\Scripts\python.exe scripts/preparar_modelo_ia.py
 ```
 
-### 2. Compilar con PyInstaller
+### 2. Generar el ejecutable
+
+Abre `scripts/generar_exe.py`, ajusta las dos variables del comienzo y ejecútalo
+(sirve el botón Run de PyCharm):
+
+| Variable | `True` | `False` |
+| --- | --- | --- |
+| `BACKUP` | Guarda la versión actual en `dist\anterior\<fecha>` | La reemplaza sin copia |
+| `TESTS` | Prueba el código antes de compilar y el `.exe` después | No realiza pruebas |
+
+Para cambiarlas en una sola ejecución, sin editar el archivo:
+
+```bat
+python scripts/generar_exe.py --backup false --tests false
+```
+
+El resultado queda en `dist\EduSync` y `dist\EduSync.zip` (limpio, para clientes). La
+versión actual no se toca hasta que la nueva está lista, y sus datos locales se conservan.
+Con cualquier combinación se comprueba que no viajen `.env`, bases de datos ni firmas.
+
+> La primera vez que se abre un `.exe` recién generado o descomprimido puede pasar cerca
+> de un minuto sin que aparezca la ventana: el antivirus revisa los programas nuevos sin
+> firma digital. Las siguientes veces abre en segundos. Con `TESTS = True` esa espera
+> ocurre durante las autopruebas; en el equipo de cada cliente ocurrirá una vez.
+
+Los pasos 3 y 4 describen lo mismo a mano, por si hace falta revisar algo.
+
+#### Compilar a mano
+
+> Este comando borra `dist\EduSync`, incluidos los datos guardados en su carpeta `modelo`.
 
 ```bat
 .venv313\Scripts\python.exe -m PyInstaller --noconfirm --clean EduSync.spec

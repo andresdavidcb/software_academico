@@ -25,6 +25,7 @@ class TextosLogin:
     USUARIO = "Usuario"
     CONTRASENA = "Contraseña"
     BOTON_INGRESAR = "Ingresar"
+    BOTON_VALIDANDO = "Validando..."
     PIE = "Acceso local de la aplicación EduSync."
     ESTADO_INICIAL = "Listo para iniciar sesión."
     VALIDANDO = "Validando credenciales..."

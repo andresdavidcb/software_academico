@@ -202,6 +202,7 @@ class EduSyncApp(tk.Tk):
             obtener_vista=lambda: self.vista_login,
             establecer_estado=self.status_var.set,
             al_autenticar=self._al_login_exitoso,
+            programar_ui=lambda cb: self.after(0, cb),
         )
 
         # Menú principal (barra lateral + contenedor de cada módulo)
