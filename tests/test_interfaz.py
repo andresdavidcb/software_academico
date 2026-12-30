@@ -1,175 +1,48 @@
+"""Pruebas unitarias de la arquitectura MVC de la interfaz de EduSync.
+
+Verifica la separación en módulos, los textos centralizados, los controladores de
+cada menú, las reglas de bloqueo del menú principal, los modelos y los hilos.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pytest
+
 import interfaz
-
-
-def _app_stub():
-    app = object.__new__(interfaz.EduSyncApp)
-    app.status_var = Mock()
-    app.action_buttons = [Mock(), Mock()]
-    app.after = Mock()
-    app._configuracion_completa_segura = Mock(return_value=True)
-    app._manejar_menu_bloqueado = Mock()
-    return app
-
-
-def test_menu_estructura_requerida() -> None:
-    # Contrato de navegación solicitado, incluyendo el consolidado final.
-    app = object.__new__(interfaz.EduSyncApp)
-    app.menu_actions = {
-        "fin": [
-            ("reprobados", "Registrar reprobados", "", Mock(), True),
-            ("consolidado_final", "Generar consolidado final", "", Mock(), True),
-            ("eficiencia_interna", "Generar cuadro de eficiencia interna", "", Mock(), False),
-        ],
-        "inicio": [
-            ("matriculas_masivas", "Matrículas masivas", "", Mock(), True),
-            ("reportes_simat", "Generar reportes SIMAT", "", Mock(), True),
-            ("sincronizacion_sges", "Sincronización matrículas SGES", "", Mock(), True),
-        ],
-    }
-    assert [item[1] for item in app.menu_actions["fin"]] == [
-        "Registrar reprobados",
-        "Generar consolidado final",
-        "Generar cuadro de eficiencia interna",
-    ]
-    assert [item[1] for item in app.menu_actions["inicio"]] == [
-        "Matrículas masivas",
-        "Generar reportes SIMAT",
-        "Sincronización matrículas SGES",
-    ]
-    assert interfaz.EduSyncApp._generar_consolidado_final
-
-
-def test_generar_reportes_simat_inicia_proceso_en_hilo() -> None:
-    app = _app_stub()
-    with patch.object(interfaz.threading, "Thread") as hilo:
-        interfaz.EduSyncApp._generar_reportes_simat(app)
-
-    hilo.assert_called_once()
-    kwargs = hilo.call_args.kwargs
-    assert kwargs["target"] == app._ejecutar_proceso
-    proceso = kwargs["args"][0]
-    assert isinstance(proceso, interfaz.GeneradorReportesSimat)
-    assert kwargs["args"][1] == "reportes_simat"
-    assert kwargs["daemon"] is True
-    for btn in app.action_buttons:
-        btn.config.assert_called_with(
-            state=interfaz.tk.NORMAL
-            if btn.cget("text") == "Próximamente"
-            else interfaz.tk.DISABLED
-        )
-    app.status_var.set.assert_called()
-
-
-def test_generar_consolidado_final_inicia_proceso_en_hilo() -> None:
-    app = _app_stub()
-    with patch.object(interfaz.threading, "Thread") as hilo:
-        interfaz.EduSyncApp._generar_consolidado_final(app)
-
-    hilo.assert_called_once()
-    kwargs = hilo.call_args.kwargs
-    assert kwargs["target"] == app._ejecutar_proceso
-    assert isinstance(kwargs["args"][0], interfaz.GeneradorConsolidadoFinal)
-    assert kwargs["args"][1] == "consolidado_final"
-    assert kwargs["daemon"] is True
-    app.status_var.set.assert_called()
-
-
-def test_ejecutar_proceso_muestra_error_generico() -> None:
-    app = _app_stub()
-    proceso = Mock()
-    proceso.ejecutar.side_effect = RuntimeError("fallo")
-
-    interfaz.EduSyncApp._ejecutar_proceso(app, proceso)
-
-    assert app.after.call_args_list[0].args == (0, app._mostrar_error)
-    assert app.after.call_args_list[1].args == (0, app._finalizar_proceso)
-
-
-def test_ejecutar_proceso_muestra_exito() -> None:
-    app = _app_stub()
-    proceso = Mock()
-
-    interfaz.EduSyncApp._ejecutar_proceso(app, proceso)
-
-    # primer callback es un lambda que llama a _mostrar_exito(proceso_id)
-    assert len(app.after.call_args_list) == 2
-    cb0 = app.after.call_args_list[0].args[1]
-    assert callable(cb0)
-    assert app.after.call_args_list[1].args == (0, app._finalizar_proceso)
-
-
-def _app_con_proceso_completado(proceso_id: str):
-    app = _app_stub()
-    app.process_states = {proceso_id: {"completado": True}}
-    return app
-
-
-def test_reejecucion_consolidado_muestra_advertencia_y_se_cancela() -> None:
-    app = _app_con_proceso_completado("consolidado_final")
-    dialogo = Mock(resultado=False)
-
-    with (
-        patch.object(interfaz, "DialogoReejecucion", return_value=dialogo) as clase,
-        patch.object(interfaz.threading, "Thread") as hilo,
-    ):
-        interfaz.EduSyncApp._generar_consolidado_final(app)
-
-    kwargs = clase.call_args.kwargs
-    assert kwargs["mensaje"] == "Este proceso ya se realizó, ¿qué desea hacer?"
-    assert kwargs["texto_aceptar"] == "Descargar nuevamente y reemplazarlos"
-    assert kwargs["texto_cancelar"] == "No deseo ejecutar este proceso"
-    hilo.assert_not_called()
-
-
-def test_reejecucion_consolidado_reemplaza_archivos_cuando_acepta() -> None:
-    app = _app_con_proceso_completado("consolidado_final")
-    dialogo = Mock(resultado=True)
-
-    with (
-        patch.object(interfaz, "DialogoReejecucion", return_value=dialogo),
-        patch.object(interfaz.threading, "Thread") as hilo,
-    ):
-        interfaz.EduSyncApp._generar_consolidado_final(app)
-
-    hilo.assert_called_once()
-    proceso = hilo.call_args.kwargs["args"][0]
-    assert isinstance(proceso, interfaz.GeneradorConsolidadoFinal)
-    assert proceso.limpiar_antes is True
-    assert hilo.call_args.kwargs["args"][1] == "consolidado_final"
-
-
-def test_primer_ejecucion_consolidado_no_muestra_advertencia() -> None:
-    app = _app_stub()
-    app.process_states = {}
-
-    with (
-        patch.object(interfaz, "DialogoReejecucion") as clase,
-        patch.object(interfaz.threading, "Thread") as hilo,
-    ):
-        interfaz.EduSyncApp._generar_consolidado_final(app)
-
-    clase.assert_not_called()
-    proceso = hilo.call_args.kwargs["args"][0]
-    assert proceso.limpiar_antes is False
-
-
-def test_reejecucion_otros_procesos_también_adverte() -> None:
-    app = _app_con_proceso_completado("matriculas_masivas")
-    dialogo = Mock(resultado=False)
-
-    with (
-        patch.object(interfaz, "DialogoReejecucion", return_value=dialogo) as clase,
-        patch.object(interfaz.threading, "Thread") as hilo,
-    ):
-        interfaz.EduSyncApp._ejecutar_matriculas_masivas(app)
-
-    assert clase.call_args.kwargs["texto_cancelar"] == "No deseo ejecutar este proceso"
-    hilo.assert_not_called()
-
-
-# ------------------- Bloqueo de menús por Configuración ------------------- #
+import menu_configuracion
+import modelo_procesos
+from componentes import Dialogos, DialogoReejecucion
+from menu_base import CallbacksProceso, MenuItem
+from menu_configuracion import (
+    ConfiguracionControlador,
+    DatosConfiguracion,
+    ModeloConfiguracion,
+    ResultadoFirma,
+)
+from menu_docentes import DocentesControlador, DocentesModelo
+from menu_finalizacion import FinalizacionControlador, FinalizacionModelo
+from menu_inicio import InicioControlador, InicioModelo
+from menu_principal import MenuPrincipalControlador, MenuPrincipalVista
+from modelo_procesos import (
+    AuthError,
+    CuentaInhabilitadaError,
+    ModeloAutenticacion,
+    ModeloProcesos,
+    UsuarioSesion,
+)
+from textos import (
+    TextosConfiguracion,
+    TextosDocentes,
+    TextosFinalizacion,
+    TextosInicio,
+    TextosLogin,
+    TextosMenuPrincipal,
+    TextosProcesos,
+)
+from vista_login import ControladorLogin, VistaLogin
 
 
 class _VarFake:
@@ -183,115 +56,724 @@ class _VarFake:
         self.valor = valor
 
 
-def _app_menu_stub(pendientes=None):
-    app = _app_stub()
-    app.colors = {
-        "sidebar": "#0F2A43",
-        "sidebar_alt": "#163B5D",
-        "white": "#FFFFFF",
-    }
-    app.selected_menu = _VarFake("config")
-    app.menu_hint_var = _VarFake("")
-    app.menu_items = [
-        interfaz.MenuItem("fin", "Finalización año escolar", ""),
-        interfaz.MenuItem("inicio", "Inicio de año escolar", ""),
-        interfaz.MenuItem("docentes", "Docentes", ""),
-        interfaz.MenuItem("config", "Configuración", ""),
+class _HiloFake:
+    """Simula threading.Thread guardando el target para ejecutarlo bajo demanda."""
+
+    instancias: list["_HiloFake"] = []
+
+    def __init__(self, target, args=(), daemon=None, **kwargs):
+        self.target = target
+        self.args = args
+        self.daemon = daemon
+        self.kwargs = kwargs
+        self.iniciado = False
+        _HiloFake.instancias.append(self)
+
+    def start(self):
+        self.iniciado = True
+
+
+class _ModeloConfigFake:
+    def __init__(self, pendientes=None):
+        self.pendientes = list(pendientes or [])
+
+    def pendientes_seguros(self):
+        return list(self.pendientes)
+
+    def esta_completa_seguro(self):
+        return not self.pendientes
+
+
+def _callbacks_mock() -> CallbacksProceso:
+    return CallbacksProceso(
+        programar_ui=lambda cb: cb(),
+        obtener_usuario=lambda: "andre",
+        establecer_estado=Mock(),
+        refrescar_actual=Mock(),
+        al_menu_bloqueado=Mock(),
+        set_acciones_estado=Mock(),
+    )
+
+
+def _fabrica_modelos_procesos() -> ModeloProcesos:
+    _HiloFake.instancias.clear()
+    return ModeloProcesos(fabrica_hilo=_HiloFake)
+
+
+# ----------------------- Estructura MVC y textos ----------------------- #
+
+
+def test_interfaz_es_compositor_segmentado() -> None:
+    lineas = Path(interfaz.__file__).read_text(encoding="utf-8").splitlines()
+    # interfaz.py dejó de tener ~1750 líneas; ahora solo compone los módulos.
+    assert len(lineas) < 450
+
+    assert issubclass(interfaz.EduSyncApp, interfaz.tk.Tk)
+    assert issubclass(interfaz.InterfazReporte, interfaz.EduSyncApp)
+    assert interfaz.MenuItem is MenuItem
+    assert interfaz.DialogoReejecucion is DialogoReejecucion
+
+    raiz = Path(interfaz.__file__).parent
+    for modulo in (
+        "menu_principal.py",
+        "menu_finalizacion.py",
+        "menu_inicio.py",
+        "menu_docentes.py",
+        "menu_configuracion.py",
+        "vista_login.py",
+        "textos.py",
+        "modelo_procesos.py",
+        "componentes.py",
+    ):
+        assert (raiz / modulo).is_file(), f"Falta el archivo segmentado {modulo}"
+
+
+def test_textos_de_interfaz_estan_centralizados() -> None:
+    src = Path(interfaz.__file__).read_text(encoding="utf-8")
+    # Textos visibles concretos ya no están escritos a mano dentro de interfaz.py.
+    for texto in (
+        "Registrar reprobados",
+        "Matrículas masivas",
+        "Obtener docentes SGES",
+        "Datos institucionales",
+        "El procedimiento se realizó correctamente",
+        "Ops, algo salió mal",
+    ):
+        assert texto not in src
+        assert texto in Path("textos.py").read_text(encoding="utf-8")
+
+
+def test_cada_menu_tiene_su_propia_vista_modelo_y_controlador() -> None:
+    import menu_docentes
+    import menu_finalizacion
+    import menu_inicio
+
+    assert menu_finalizacion.FinalizacionVista is not menu_inicio.InicioVista
+    assert issubclass(menu_finalizacion.FinalizacionControlador, object)
+    assert issubclass(menu_inicio.InicioControlador, object)
+    assert hasattr(menu_docentes, "DocentesVista")
+    assert hasattr(menu_configuracion, "ConfiguracionVista")
+
+
+def test_pestanas_config_coinciden_con_constantes_de_pendientes() -> None:
+    from simat import configuracion as cfg
+
+    assert TextosConfiguracion.TAB_INSTITUCION == cfg.PESTA_DATOS_INST
+    assert TextosConfiguracion.TAB_SIMAT == cfg.PESTA_SIMAT
+    assert TextosConfiguracion.TAB_SGES == cfg.PESTA_SGES
+    assert TextosConfiguracion.TAB_HUMANO == cfg.PESTA_HUMANO
+
+
+def test_menu_estructura_requerida() -> None:
+    modelos_proc = _fabrica_modelos_procesos()
+    callbacks = _callbacks_mock()
+    cfg = _ModeloConfigFake([])
+    dialogos = Mock()
+
+    fin = FinalizacionControlador(
+        modelo=FinalizacionModelo(),
+        colores={},
+        modelo_config=cfg,
+        modelo_procesos=modelos_proc,
+        dialogos=dialogos,
+        callbacks=callbacks,
+    )
+    inicio = InicioControlador(
+        modelo=InicioModelo(),
+        colores={},
+        modelo_config=cfg,
+        modelo_procesos=modelos_proc,
+        dialogos=dialogos,
+        callbacks=callbacks,
+    )
+
+    assert [a.titulo for a in fin.acciones] == [
+        "Generar consolidado final",
+        "Registrar reprobados",
+        "Generar cuadro de eficiencia interna",
     ]
-    app.menu_buttons = {
-        item.key: Mock() for item in app.menu_items
-    }
-    app._pendientes = list(pendientes or [])
-    app._pendientes_config_segura = Mock(side_effect=lambda: list(app._pendientes))
-    app._configuracion_completa_segura = Mock(
-        side_effect=lambda: not app._pendientes
+    assert [a.habilitado for a in fin.acciones] == [True, True, False]
+    assert [a.titulo for a in inicio.acciones] == [
+        "Generar reporte de matrículas SIMAT",
+        "Matrículas masivas",
+        "Sincronización matrículas SGES",
+    ]
+    assert all(a.habilitado for a in inicio.acciones)
+    # Tuplas de compatibilidad (id, título, desc, cmd, habilitado)
+    assert fin.acciones[0].como_tupla()[0] == "consolidado_final"
+
+
+def test_menu_principal_sigue_el_orden_de_trabajo() -> None:
+    menu = MenuPrincipalControlador(
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        selected_menu=Mock(),
+        establecer_estado=Mock(),
     )
-    app._render_menu_content = Mock()
-    app._mostrar_mensaje_config = Mock()
-    app._actualizar_aviso_configuracion = Mock()
-    app._esta_en_config_renderizada = Mock(
-        side_effect=lambda: app.selected_menu.get() == "config"
+    assert [(m.key, m.label) for m in menu.items] == [
+        ("config", "Configuración"),
+        ("docentes", "Nómina docentes"),
+        ("fin", "Fin año escolar"),
+        ("inicio", "Inicio año escolar"),
+    ]
+
+
+# ----------------------- Hilos, éxito, error y reejecución ----------------------- #
+
+
+def test_generar_reportes_simat_inicia_proceso_en_hilo_y_finaliza_bien() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    callbacks = _callbacks_mock()
+    dialogos = Mock()
+    ctrl = InicioControlador(
+        modelo=InicioModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=callbacks,
     )
-    app._config_mostrar_pestana = Mock()
-    app._manejar_menu_bloqueado = (
-        lambda pendientes=None: interfaz.EduSyncApp._manejar_menu_bloqueado(
-            app, pendientes
-        )
+    proceso_fake = Mock()
+    with patch.object(modelo_proc, "marcar_completado") as marcar, patch.object(
+        ctrl.modelo, "crear_generador_reportes", return_value=proceso_fake
+    ):
+        ctrl.generar_reportes_simat()
+
+        assert len(_HiloFake.instancias) == 1
+        hilo = _HiloFake.instancias[0]
+        assert hilo.iniciado is True and hilo.daemon is True
+        # Simula la ejecución del hilo de trabajo:
+        hilo.target()
+
+    proceso_fake.ejecutar.assert_called_once_with(esperar_enter=False)
+    marcar.assert_called_once_with("andre", "reportes_simat")
+    callbacks.refrescar_actual.assert_called_once()
+    callbacks.set_acciones_estado.assert_any_call(False)
+    callbacks.set_acciones_estado.assert_any_call(True)
+    callbacks.establecer_estado.assert_any_call(TextosInicio.STATUS_REPORTES)
+    callbacks.establecer_estado.assert_any_call(TextosProcesos.EXITO_STATUS)
+    dialogos.info.assert_called_once_with(
+        "Proceso finalizado", "El procedimiento se realizó correctamente"
     )
-    return app
+
+
+def test_proceso_con_error_muestra_mensaje_generico() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    callbacks = _callbacks_mock()
+    dialogos = Mock()
+    ctrl = FinalizacionControlador(
+        modelo=FinalizacionModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=callbacks,
+    )
+    proceso_fake = Mock()
+    proceso_fake.ejecutar.side_effect = RuntimeError("caída SIMAT")
+    with patch.object(ctrl.modelo, "crear_reprobador", return_value=proceso_fake), patch.object(
+        modelo_procesos, "registrar_error"
+    ) as log_err:
+        ctrl.modelo.crear_reprobador()
+        ctrl.iniciar_proceso(proceso_fake, "Ejecutando...", proceso_id="reprobados")
+        _HiloFake.instancias[0].target()
+
+    assert log_err.called
+    dialogos.error.assert_called_once_with(
+        "Error", "Ops, algo salió mal, intento de nuevo más tarde!"
+    )
+    callbacks.establecer_estado.assert_any_call("Ocurrió un error durante la ejecución.")
+    callbacks.set_acciones_estado.assert_called_with(True)
+    dialogos.info.assert_not_called()
+
+
+def test_reejecucion_consolidado_cancelada_no_inicia_hilo() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    modelo_proc.estados["consolidado_final"] = {"completado": True}
+    dialogos = Mock()
+    dialogos.confirmar_reejecucion.return_value = False
+    ctrl = FinalizacionControlador(
+        modelo=FinalizacionModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=_callbacks_mock(),
+    )
+    with patch.object(ctrl.modelo, "crear_consolidado") as crear:
+        ctrl.generar_consolidado_final()
+    crear.assert_not_called()
+
+    kwargs = dialogos.confirmar_reejecucion.call_args.kwargs
+    assert kwargs["mensaje"] == "Este proceso ya se realizó, ¿qué desea hacer?"
+    assert kwargs["texto_aceptar"] == "Descargar nuevamente y reemplazarlos"
+    assert kwargs["texto_cancelar"] == "No deseo ejecutar este proceso"
+
+
+@pytest.mark.parametrize("previo,esperado_limpieza", [(False, False), (True, True)])
+def test_consolidado_limpia_solo_si_ya_se_realizo(previo, esperado_limpieza) -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    if previo:
+        modelo_proc.estados["consolidado_final"] = {"completado": True}
+    dialogos = Mock()
+    dialogos.confirmar_reejecucion.return_value = True
+    ctrl = FinalizacionControlador(
+        modelo=FinalizacionModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=_callbacks_mock(),
+    )
+    proceso_fake = Mock()
+    with patch.object(
+        ctrl.modelo, "crear_consolidado", return_value=proceso_fake
+    ) as crear:
+        ctrl.generar_consolidado_final()
+
+    crear.assert_called_once_with(limpiar_antes=esperado_limpieza)
+    if previo:
+        dialogos.confirmar_reejecucion.assert_called_once()
+    else:
+        dialogos.confirmar_reejecucion.assert_not_called()
+
+
+def test_confirmar_reprobados_respeta_respuesta_del_usuario() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    dialogos = Mock()
+    dialogos.confirmar_si_no.return_value = False
+    ctrl = FinalizacionControlador(
+        modelo=FinalizacionModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=_callbacks_mock(),
+    )
+    proceso_fake = Mock()
+    with patch.object(ctrl.modelo, "crear_reprobador", return_value=proceso_fake) as crear:
+        ctrl.confirmar_reprobados()
+        crear.assert_not_called()
+        assert not _HiloFake.instancias
+
+        dialogos.confirmar_si_no.return_value = True
+        ctrl.confirmar_reprobados()
+        assert len(_HiloFake.instancias) == 1
+    titulo, mensaje = dialogos.confirmar_si_no.call_args.args
+    assert titulo == "Confirmar acción"
+    assert mensaje == TextosFinalizacion.MENSAJE_CONFIRMACION
+
+
+def test_matriculas_masivas_reejecucion_advierte() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    modelo_proc.estados["matriculas_masivas"] = {"completado": True}
+    dialogos = Mock()
+    dialogos.confirmar_reejecucion.return_value = False
+    ctrl = InicioControlador(
+        modelo=InicioModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=dialogos,
+        callbacks=_callbacks_mock(),
+    )
+    ctrl.ejecutar_matriculas_masivas()
+    assert dialogos.confirmar_reejecucion.call_args.kwargs["texto_cancelar"] == (
+        "No deseo ejecutar este proceso"
+    )
+    assert not _HiloFake.instancias
+
+
+def test_docentes_sges_usa_proceso_id_correcto() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    callbacks = _callbacks_mock()
+    ctrl = DocentesControlador(
+        modelo=DocentesModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc,
+        dialogos=Mock(),
+        callbacks=callbacks,
+    )
+    proceso_fake = Mock()
+    with patch.object(
+        ctrl.modelo, "crear_cargador", return_value=proceso_fake
+    ) as crear, patch.object(modelo_proc, "marcar_completado") as marcar:
+        ctrl.obtener_docentes_sges()
+        crear.assert_called_once()
+        _HiloFake.instancias[0].target()
+    marcar.assert_called_once_with("andre", "docentes_sges")
+    proceso_fake.ejecutar.assert_called_once_with(esperar_enter=False)
+
+
+def test_iniciar_proceso_no_ejecuta_si_falta_configuracion() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    callbacks = _callbacks_mock()
+    ctrl = InicioControlador(
+        modelo=InicioModelo(),
+        colores={},
+        modelo_config=_ModeloConfigFake([("SIMAT", "Usuario")]),
+        modelo_procesos=modelo_proc,
+        dialogos=Mock(),
+        callbacks=callbacks,
+    )
+    ctrl.iniciar_proceso(Mock(), "Ejecutando...", proceso_id="reportes_simat")
+    assert not _HiloFake.instancias
+    callbacks.al_menu_bloqueado.assert_called_once()
+
+
+# ----------------------- Bloqueo del Menú Principal ----------------------- #
+
+
+def _armar_menu_principal(pendientes=None):
+    modelo_cfg = _ModeloConfigFake(pendientes)
+    mc = MenuPrincipalControlador(
+        colores=dict(interfaz.COLORES),
+        modelo_config=modelo_cfg,
+        selected_menu=_VarFake("config"),
+        establecer_estado=Mock(),
+    )
+    vista = Mock()
+    vista.actions_frame = Mock()
+    mc.set_vista(vista)
+
+    cfg_ctrl = ConfiguracionControlador(
+        modelo=modelo_cfg,
+        colores=dict(interfaz.COLORES),
+        dialogos=Mock(),
+        on_estado_cambiado=Mock(),
+        establecer_estado=mc._establecer_estado,
+    )
+    cfg_vista = Mock()
+    cfg_vista.esta_viva.return_value = True
+    cfg_ctrl.vista = cfg_vista
+    cfg_ctrl.renderizar = Mock()
+
+    otros = {}
+    for key in ("fin", "inicio", "docentes"):
+        ctrl = Mock()
+        ctrl.key = key
+        ctrl.header = (key, f"sub {key}", f"tit {key}", f"desc {key}")
+        ctrl.renderizar = Mock()
+        mc.registrar(ctrl)
+        otros[key] = ctrl
+
+    mc.registrar(cfg_ctrl)
+    return mc, modelo_cfg, vista, cfg_ctrl, cfg_vista, otros
 
 
 def test_select_menu_bloquea_si_configuracion_incompleta() -> None:
-    app = _app_menu_stub([("SIMAT", "Usuario"), ("SIMAT", "Contraseña")])
-    interfaz.EduSyncApp.select_menu(app, "inicio")
+    mc, _, _, cfg_ctrl, cfg_vista, otros = _armar_menu_principal(
+        [("SIMAT", "Usuario"), ("SIMAT", "Contraseña")]
+    )
+    # El usuario pulsa "Inicio" estando fuera de Configuración (aunque select_menu
+    # ya redirige directamente, lo verificamos desde otra sección y con botón).
+    mc.selected_menu.set("fin")
+    mc.select_menu("inicio")
 
-    assert app.selected_menu.get() == "config"
-    for llamada in app._render_menu_content.call_args_list:
-        assert llamada.args[0] == "config"
-    # El botón de Inicio muestra que está bloqueado.
-    texto_inicio = app.menu_buttons["inicio"].config.call_args.kwargs["text"]
-    assert "bloqueado" in texto_inicio.lower()
-    assert app.menu_buttons["config"].config.call_args.kwargs["text"] == "Configuración"
-    assert "bloqueados" in app.menu_hint_var.get().lower()
-    app._mostrar_mensaje_config.assert_called()
-    assert app._mostrar_mensaje_config.call_args.kwargs["ms"] == 5000
+    assert mc.selected_menu.get() == "config"
+    assert not otros["inicio"].renderizar.called
+    cfg_ctrl.renderizar.assert_called_once_with(mc.vista.actions_frame)
+
+    # Pintado del lateral real refleja "(bloqueado)" en los botones bloqueados.
+    vista_real = object.__new__(MenuPrincipalVista)
+    vista_real.colores = dict(interfaz.COLORES)
+    vista_real.menu_buttons = {k: Mock() for k in ("fin", "inicio", "docentes", "config")}
+    vista_real.menu_hint_var = _VarFake("")
+    etiquetas = {m.key: m.label for m in mc.items}
+    vista_real.pintar_lateral(etiquetas, mc.selected_menu.get(), False)
+
+    assert "bloqueado" in vista_real.menu_buttons["inicio"].config.call_args.kwargs["text"].lower()
+    assert vista_real.menu_buttons["config"].config.call_args.kwargs["text"] == "Configuración"
+    assert "bloqueados" in vista_real.menu_hint_var.get().lower()
+
+    cfg_vista.mostrar_pestana.assert_called_with("SIMAT")
+    cfg_vista.mostrar_mensaje.assert_called()
+    assert cfg_vista.mostrar_mensaje.call_args.kwargs["ms"] == 5000
 
 
 def test_select_menu_permite_otros_menus_si_configuracion_completa() -> None:
-    app = _app_menu_stub(pendientes=[])
-    interfaz.EduSyncApp.select_menu(app, "docentes")
+    mc, _, vista, _, _, otros = _armar_menu_principal(pendientes=[])
+    mc.select_menu("docentes")
 
-    assert app.selected_menu.get() == "docentes"
-    app._render_menu_content.assert_called_once_with("docentes")
-    for item in app.menu_items:
-        assert "bloqueado" not in app.menu_buttons[item.key].config.call_args.kwargs["text"]
-    assert app.menu_hint_var.get() == ""
+    assert mc.selected_menu.get() == "docentes"
+    otros["docentes"].renderizar.assert_called_once_with(vista.actions_frame)
+    assert mc.vista.pintar_lateral.call_args.args[2] is True
 
 
 def test_manejar_menu_bloqueado_no_borra_campos_si_ya_esta_en_config() -> None:
-    app = _app_menu_stub([("SGES", "Página web")])
-    app.selected_menu.set("config")
-    app._esta_en_config_renderizada.return_value = True
+    mc, _, _, cfg_ctrl, cfg_vista, _ = _armar_menu_principal([("SGES", "Página web")])
+    mc.selected_menu.set("config")
 
-    interfaz.EduSyncApp._manejar_menu_bloqueado(app, app._pendientes)
+    mc.manejar_menu_bloqueado()
 
-    # No re-renderiza (conserva lo escrito por el usuario) y lleva a pestaña SGES.
-    app._render_menu_content.assert_not_called()
-    app._config_mostrar_pestana.assert_called_once_with("SGES")
+    cfg_ctrl.renderizar.assert_not_called()
+    cfg_vista.mostrar_pestana.assert_called_once_with("SGES")
 
 
 def test_manejar_menu_bloqueado_renderiza_config_si_estaba_en_otro_menu() -> None:
-    app = _app_menu_stub([("Humano en línea", "Contraseña")])
-    app.selected_menu.set("fin")
+    mc, _, _, cfg_ctrl, _, _ = _armar_menu_principal([("Humano en línea", "Contraseña")])
+    mc.selected_menu.set("fin")
 
-    interfaz.EduSyncApp._manejar_menu_bloqueado(app, app._pendientes)
+    mc.manejar_menu_bloqueado()
 
-    assert app.selected_menu.get() == "config"
-    app._render_menu_content.assert_called_once_with("config")
+    assert mc.selected_menu.get() == "config"
+    cfg_ctrl.renderizar.assert_called_once()
+
+
+def test_refresco_interno_no_abre_menu_bloqueado() -> None:
+    mc, _, _, cfg_ctrl, _, otros = _armar_menu_principal([("SIMAT", "Contraseña")])
+    mc.selected_menu.set("fin")
+
+    mc.renderizar_contenido("fin")
+
+    assert mc.selected_menu.get() == "config"
+    assert not otros["fin"].renderizar.called
+    cfg_ctrl.renderizar.assert_called_once()
 
 
 def test_show_app_abre_config_si_incompleta_y_fin_si_completa() -> None:
-    app = _app_stub()
+    app = object.__new__(interfaz.EduSyncApp)
     app.login_view = Mock()
     app.app_view = Mock()
     app.select_menu = Mock()
+    app._configuracion_completa_segura = Mock(return_value=False)
 
-    app._configuracion_completa_segura.return_value = False
-    interfaz.EduSyncApp.show_app(app)
+    app.show_app()
     app.select_menu.assert_called_once_with("config")
 
     app.select_menu.reset_mock()
     app._configuracion_completa_segura.return_value = True
-    interfaz.EduSyncApp.show_app(app)
+    app.show_app()
     app.select_menu.assert_called_once_with("fin")
 
 
-def test_iniciar_proceso_no_ejecuta_si_falta_configuracion() -> None:
-    app = _app_stub()
-    app._configuracion_completa_segura.return_value = False
+# ----------------------- Configuración MVC ----------------------- #
 
-    with patch.object(interfaz.threading, "Thread") as hilo:
-        interfaz.EduSyncApp._iniciar_proceso(app, Mock(), "Ejecutando...")
 
-    hilo.assert_not_called()
-    app._manejar_menu_bloqueado.assert_called_once()
+def _controlador_config(pendientes=None):
+    modelo = Mock(spec=ModeloConfiguracion)
+    modelo.pendientes_seguros.return_value = list(pendientes or [])
+    modelo.guardar.return_value = "C:/modelo/firma_digital.png"
+    on_estado = Mock()
+    estado = Mock()
+    dialogos = Mock()
+    ctrl = ConfiguracionControlador(
+        modelo=modelo,
+        colores=dict(interfaz.COLORES),
+        dialogos=dialogos,
+        on_estado_cambiado=on_estado,
+        establecer_estado=estado,
+    )
+    vista = Mock()
+    vista.esta_viva.return_value = True
+    vista.leer_datos.return_value = DatosConfiguracion(nombre_institucion="IE Prueba")
+    vista.pendientes_multilinea.side_effect = lambda p: "; ".join(f"{s}: {c}" for s, c in p)
+    ctrl.vista = vista
+    return ctrl, modelo, vista, on_estado, estado, dialogos
+
+
+def test_config_guardar_incompleto_avisa_y_enfoca_pestana_pendiente() -> None:
+    pend = [("SGES", "Página web"), ("SGES", "Usuario")]
+    ctrl, modelo, vista, on_estado, estado, dialogos = _controlador_config(pend)
+
+    ctrl.guardar()
+
+    modelo.guardar.assert_called_once_with(vista.leer_datos.return_value)
+    on_estado.assert_called_once_with(False, pend)
+    dialogos.advertencia.assert_called_once()
+    dialogos.info.assert_not_called()
+    vista.mostrar_pestana.assert_called_once_with("SGES")
+    assert vista.mostrar_mensaje.call_args.kwargs["ms"] == 5000
+    estado.assert_called_once_with(TextosConfiguracion.PARCIAL_STATUS)
+
+
+def test_config_guardar_completo_habilita_menus() -> None:
+    ctrl, _, vista, on_estado, estado, dialogos = _controlador_config(pendientes=[])
+
+    ctrl.guardar()
+
+    on_estado.assert_called_once_with(True, [])
+    dialogos.info.assert_called_once()
+    dialogos.advertencia.assert_not_called()
+    vista.mostrar_pestana.assert_not_called()
+    estado.assert_called_once_with(TextosConfiguracion.COMPLETA_STATUS)
+    assert vista.mostrar_mensaje.call_args.kwargs["ms"] == 5000
+
+
+def test_config_guardar_error_muestra_mensaje_y_registra() -> None:
+    ctrl, modelo, _, on_estado, _, dialogos = _controlador_config([])
+    modelo.guardar.side_effect = RuntimeError("fallo sqlite")
+
+    with patch.object(menu_configuracion, "registrar_error") as reg:
+        ctrl.guardar()
+
+    reg.assert_called_once()
+    on_estado.assert_not_called()
+    dialogos.error.assert_called_once_with(
+        TextosConfiguracion.GUARDAR_ERROR_TITULO, TextosConfiguracion.GUARDAR_ERROR
+    )
+    dialogos.info.assert_not_called()
+    dialogos.advertencia.assert_not_called()
+
+
+def test_config_seleccionar_firma_procesa_y_actualiza_vista() -> None:
+    ctrl, modelo, vista, _, _, dialogos = _controlador_config([])
+    dialogos.elegir_imagen.return_value = "D:/firmas/firma.jpg"
+    modelo.procesar_firma_seleccionada.return_value = ResultadoFirma(
+        ruta="D:/modelo/.tmp/firma_digital_seleccionada.png",
+        accion="fondo_removido",
+    )
+
+    ctrl.seleccionar_firma()
+
+    modelo.procesar_firma_seleccionada.assert_called_once_with("D:/firmas/firma.jpg")
+    vista.establecer_ruta_firma.assert_called_once_with(
+        "D:/modelo/.tmp/firma_digital_seleccionada.png",
+        ruta_var_original="D:/firmas/firma.jpg",
+    )
+    assert vista.mostrar_mensaje.call_args.args[1] == "success"
+
+
+def test_config_seleccionar_firma_cancelado_no_hace_nada() -> None:
+    ctrl, modelo, vista, _, _, dialogos = _controlador_config([])
+    dialogos.elegir_imagen.return_value = ""
+
+    ctrl.seleccionar_firma()
+
+    modelo.procesar_firma_seleccionada.assert_not_called()
+    vista.establecer_ruta_firma.assert_not_called()
+
+
+def test_config_seleccionar_firma_error_conserva_original() -> None:
+    ctrl, modelo, vista, _, _, dialogos = _controlador_config([])
+    dialogos.elegir_imagen.return_value = "D:/firmas/firma.jpg"
+    modelo.procesar_firma_seleccionada.return_value = ResultadoFirma(
+        ruta="D:/firmas/firma.jpg", accion="original", error="sin onnx"
+    )
+
+    ctrl.seleccionar_firma()
+
+    vista.establecer_ruta_firma.assert_called_once()
+    assert "sin onnx" in vista.mostrar_mensaje.call_args.args[0]
+    assert vista.mostrar_mensaje.call_args.args[1] == "danger"
+
+
+def test_modelo_configuracion_pendientes_seguros_captura_fallos() -> None:
+    m = ModeloConfiguracion()
+    with patch.object(menu_configuracion, "obtener_pendientes_configuracion", side_effect=OSError("db")):
+        assert m.pendientes_seguros() == [TextosMenuPrincipal.PENDIENTE_LECTURA_FALLIDA]
+        assert not m.esta_completa_seguro()
+
+
+def test_modelo_configuracion_guardar_persiste_todo(tmp_path: Path) -> None:
+    m = ModeloConfiguracion()
+    firma_origen = tmp_path / "sello.png"
+    firma_origen.write_bytes(b"png")
+    datos = DatosConfiguracion(
+        nombre_institucion="IE",
+        documento_identificacion="123",
+        nombre_rector="Rector",
+        firma_digital=str(firma_origen),
+        simat_usuario="u_simat",
+        simat_contrasena="p_simat",
+        sges_url="https://sges.example",
+        sges_usuario="u_sges",
+        sges_contrasena="p_sges",
+        humano_usuario="cc",
+        humano_contrasena="p_humano",
+    )
+    with patch.object(menu_configuracion, "ruta_carpeta_modelo", return_value=tmp_path), patch(
+        "simat.imagenes.convertir_imagen_a_png"
+    ) as convertir, patch.object(menu_configuracion, "guardar_configuracion") as g_cfg, patch.object(
+        menu_configuracion, "guardar_credenciales_portal"
+    ) as g_cred:
+        destino = tmp_path / "firma_digital.png"
+        convertir.side_effect = lambda origen, dst, **kw: destino
+        ruta = m.guardar(datos)
+
+    convertir.assert_called_once()
+    assert convertir.call_args.kwargs == {"quitar_fondo": False, "recortar": True}
+    assert ruta == str(tmp_path / "firma_digital.png")
+    assert g_cfg.call_args.kwargs["firma_digital"] == ruta
+    portales = [llamada.args[0] for llamada in g_cred.call_args_list]
+    assert portales == ["SGES", "SIMAT", "HUMANO"]
+
+
+# ----------------------- Login y ModeloAutenticacion ----------------------- #
+
+
+def test_modelo_autenticacion_exige_estado_activo() -> None:
+    m = ModeloAutenticacion()
+    with patch.object(
+        modelo_procesos,
+        "autenticar_usuario",
+        return_value=Mock(username="ana", estado="active", rol="rector"),
+    ):
+        sesion = m.autenticar(" ana ", "123")
+        assert sesion == UsuarioSesion(nombre="ana", rol="rector")
+
+    with patch.object(
+        modelo_procesos,
+        "autenticar_usuario",
+        return_value=Mock(username="ana", estado="inactive", rol="rector"),
+    ):
+        with pytest.raises(CuentaInhabilitadaError):
+            m.autenticar("ana", "123")
+
+
+def test_controlador_login_flujo_exitoso() -> None:
+    modelo_auth = Mock(spec=ModeloAutenticacion)
+    modelo_auth.autenticar.return_value = UsuarioSesion("ana", "admin")
+    al_autenticar = Mock()
+    estado = Mock()
+    vista = Mock(spec=VistaLogin)
+    vista.obtener_usuario.return_value = " ana "
+    vista.obtener_contrasena.return_value = "123"
+
+    ctrl = ControladorLogin(
+        modelo_auth=modelo_auth,
+        modelo_procesos=ModeloProcesos(),
+        obtener_vista=lambda: vista,
+        establecer_estado=estado,
+        al_autenticar=al_autenticar,
+    )
+    ctrl.intentar_login()
+
+    modelo_auth.autenticar.assert_called_once_with("ana", "123")
+    vista.establecer_cargando.assert_any_call(True)
+    vista.establecer_cargando.assert_called_with(False)
+    estado.assert_any_call(TextosLogin.VALIDANDO)
+    al_autenticar.assert_called_once_with(UsuarioSesion("ana", "admin"))
+
+
+@pytest.mark.parametrize(
+    "error,fragmento",
+    [
+        (AuthError("Credenciales inválidas"), "Credenciales inválidas"),
+        (CuentaInhabilitadaError(), TextosLogin.CUENTA_INHABILITADA),
+        (RuntimeError("sin red"), TextosLogin.ERROR_CONEXION),
+    ],
+)
+def test_controlador_login_maneja_errores(error, fragmento) -> None:
+    modelo_auth = Mock(spec=ModeloAutenticacion)
+    modelo_auth.autenticar.side_effect = error
+    al_autenticar = Mock()
+    estado = Mock()
+    vista = Mock(spec=VistaLogin)
+    vista.obtener_usuario.return_value = "ana"
+    vista.obtener_contrasena.return_value = "123"
+
+    ctrl = ControladorLogin(
+        modelo_auth=modelo_auth,
+        modelo_procesos=ModeloProcesos(),
+        obtener_vista=lambda: vista,
+        establecer_estado=estado,
+        al_autenticar=al_autenticar,
+    )
+    ctrl.intentar_login()
+
+    vista.establecer_error.assert_any_call(fragmento)
+    estado.assert_any_call(TextosLogin.FALLO)
+    vista.establecer_cargando.assert_called_with(False)
+    al_autenticar.assert_not_called()

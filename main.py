@@ -64,8 +64,18 @@ def _autotest_dependencias(ruta_salida: Path) -> int:
     _instalar_stubs_pymatting()
 
     modulos = [
-        # Proyecto y procesos (usan selenium, bs4, openpyxl, etc.)
+        # Proyecto, interfaz MVC y procesos (usan selenium, bs4, openpyxl, etc.)
         "interfaz",
+        "textos",
+        "componentes",
+        "menu_base",
+        "modelo_procesos",
+        "menu_principal",
+        "menu_finalizacion",
+        "menu_inicio",
+        "menu_docentes",
+        "menu_configuracion",
+        "vista_login",
         "cargar_docentes",
         "consolidados_sges",
         "generar_reporte_simat",

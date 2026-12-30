@@ -1,0 +1,142 @@
+"""Capa de Modelo: autenticación, sesión y ejecución de procesos de EduSync.
+
+No importa Tkinter ni construye widgets. Encapsula el acceso a ``simat.auth`` y
+``simat.estado`` y ejecuta los procesos en hilos de segundo plano, notificando al
+controlador mediante callbacks que se programan en el hilo principal de la UI.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+import traceback
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from simat.auth import AuthError, autenticar_usuario
+from simat.estado import (
+    formatear_fecha_estado,
+    marcar_proceso_completado,
+    obtener_estado_procesos,
+)
+
+
+def registrar_error(error: BaseException) -> None:
+    """Guarda el detalle técnico del fallo para diagnosticar incidencias."""
+    try:
+        base = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else Path.cwd()
+        )
+        archivo = base / "edusync_errores.log"
+        with archivo.open("a", encoding="utf-8") as salida:
+            salida.write(f"\n[{datetime.now().isoformat(timespec='seconds')}]\n")
+            salida.write(
+                "".join(traceback.format_exception(type(error), error, error.__traceback__))
+            )
+    except Exception:
+        pass
+
+
+class CuentaInhabilitadaError(RuntimeError):
+    """El usuario existe pero su estado en la BD no es activo."""
+
+
+@dataclass(frozen=True)
+class UsuarioSesion:
+    """Datos del usuario autenticado en la sesión actual."""
+
+    nombre: str
+    rol: str = ""
+
+
+class ModeloAutenticacion:
+    """Valida credenciales contra la BD central (Supabase) y estado activo."""
+
+    def autenticar(self, usuario: str, contrasena: str) -> UsuarioSesion:
+        usuario_db = autenticar_usuario((usuario or "").strip(), contrasena or "")
+        if str(usuario_db.estado).strip().lower() not in {"active", "activo"}:
+            raise CuentaInhabilitadaError(usuario_db.username)
+        return UsuarioSesion(nombre=usuario_db.username, rol=usuario_db.rol or "")
+
+
+class ModeloProcesos:
+    """Mantiene los estados de procesos por usuario y los ejecuta en hilos.
+
+    El diccionario ``self.estados`` se muta siempre en el sitio (``clear``/``update``
+    o asignación por clave) para que quienes lo referencien vean los cambios en vivo.
+    """
+
+    def __init__(self, fabrica_hilo: Callable[..., Any] | None = None) -> None:
+        self.estados: dict[str, dict[str, Any]] = {}
+        self._fabrica_hilo = fabrica_hilo if fabrica_hilo is not None else threading.Thread
+
+    def cargar_estados(self, usuario: str) -> None:
+        self.estados.clear()
+        try:
+            self.estados.update(obtener_estado_procesos(usuario))
+        except Exception:
+            # Igual que antes: si no se puede leer estado previo, se inicia vacío.
+            self.estados.clear()
+
+    def limpiar_estados(self) -> None:
+        self.estados.clear()
+
+    def estado(self, proceso_id: str) -> tuple[bool, str]:
+        """Devuelve ``(completado, ultima_ejecucion_formateada)`` de un proceso."""
+        info = self.estados.get(proceso_id) or {}
+        completado = bool(info.get("completado"))
+        fecha = formatear_fecha_estado(str(info.get("ultima_ejecucion") or ""))
+        return completado, fecha
+
+    def ya_realizado(self, proceso_id: str) -> bool:
+        return self.estado(proceso_id)[0]
+
+    def marcar_completado(self, usuario: str, proceso_id: str) -> None:
+        try:
+            registro = marcar_proceso_completado(usuario, proceso_id)
+            self.estados[proceso_id] = registro
+        except Exception as error:
+            registrar_error(error)
+
+    def ejecutar_async(
+        self,
+        proceso: object,
+        *,
+        proceso_id: str | None,
+        programar_ui: Callable[[Callable[[], None]], None],
+        al_exito: Callable[[str | None], None],
+        al_error: Callable[[], None],
+        al_finalizar: Callable[[], None],
+    ) -> None:
+        """Lanza ``proceso.ejecutar(esperar_enter=False)`` en un hilo daemon.
+
+        ``programar_ui`` recibe un callback y lo agenda en el hilo principal de la
+        interfaz (por ejemplo ``lambda cb: ventana.after(0, cb)``).
+        """
+
+        def _trabajo() -> None:
+            try:
+                proceso.ejecutar(esperar_enter=False)  # type: ignore[attr-defined]
+            except (Exception, SystemExit) as error:
+                registrar_error(error)
+                programar_ui(al_error)
+            else:
+                programar_ui(lambda: al_exito(proceso_id))
+            finally:
+                programar_ui(al_finalizar)
+
+        self._fabrica_hilo(target=_trabajo, daemon=True).start()
+
+
+__all__ = [
+    "AuthError",
+    "CuentaInhabilitadaError",
+    "ModeloAutenticacion",
+    "ModeloProcesos",
+    "UsuarioSesion",
+    "registrar_error",
+]
