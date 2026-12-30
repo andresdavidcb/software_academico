@@ -92,6 +92,7 @@ def _autotest_dependencias(ruta_salida: Path) -> int:
         "simat.supabase_publico",
         "simat.configuracion",
         "simat.estado",
+        "simat.personas",
         # WebDriver / Selenium y carga dinámica
         "selenium",
         "selenium.webdriver",

@@ -9,10 +9,9 @@ from __future__ import annotations
 import threading
 import tkinter as tk
 from dataclasses import dataclass
-from tkinter import ttk
 from typing import Any, Callable
 
-from componentes import Dialogos
+from componentes import Dialogos, crear_tabla
 from menu_base import ControladorMenuBase
 from modelo_procesos import AccesoDenegadoError, AuthError, registrar_error
 from simat.auth import SesionServidor
@@ -157,22 +156,13 @@ class UsuariosVista:
         )
         self.lbl_mensaje.pack(side="left", fill="x", expand=True, padx=14)
 
-        estilo = ttk.Style(raiz)
-        estilo.configure("Usuarios.Treeview", font=("Segoe UI", 10), rowheight=30)
-        estilo.configure("Usuarios.Treeview.Heading", font=("Segoe UI", 9, "bold"))
-        zona = tk.Frame(raiz, bg=colores["card"])
-        zona.pack(fill="both", expand=True)
-        self.tabla = ttk.Treeview(
-            zona, columns=TextosUsuarios.COLUMNAS, show="headings",
-            selectmode="browse", style="Usuarios.Treeview", height=4,
+        columnas = dict(
+            zip(
+                TextosUsuarios.COLUMNAS,
+                zip(TextosUsuarios.COLUMNAS, (130, 90, 150, 90, 100)),
+            )
         )
-        for columna, ancho in zip(TextosUsuarios.COLUMNAS, (130, 90, 150, 90, 100)):
-            self.tabla.heading(columna, text=columna, anchor="w")
-            self.tabla.column(columna, width=ancho, minwidth=60, anchor="w")
-        barra = ttk.Scrollbar(zona, orient="vertical", command=self.tabla.yview)
-        self.tabla.configure(yscrollcommand=barra.set)
-        barra.pack(side="right", fill="y")
-        self.tabla.pack(side="left", fill="both", expand=True)
+        self.tabla, _ = crear_tabla(raiz, columnas, colores)
         self.tabla.tag_configure("sin_acceso", foreground=colores["danger"])
         self.tabla.bind("<<TreeviewSelect>>", lambda _e: on_seleccionar())
 

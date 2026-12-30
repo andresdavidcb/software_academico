@@ -43,6 +43,7 @@ HIDDEN_IMPORTS = list(dict.fromkeys([
     'simat.configuracion',
     'simat.entorno',
     'simat.estado',
+    'simat.personas',
     'simat.sesion',
     'simat.proceso',
     'simat.texto',

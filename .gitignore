@@ -29,6 +29,9 @@ htmlcov/
 # Consolidados y archivos temporales de Excel/LibreOffice (datos locales)
 consolidados/
 
+# Archivos de bloqueo de LibreOffice
+.~lock.*#
+
 # Editores / SO
 .idea/
 .vscode/

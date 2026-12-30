@@ -1,4 +1,4 @@
-"""Carga docentes desde SGES y los exporta a un CSV local."""
+"""Carga docentes desde SGES a la base de datos local y a un CSV."""
 
 from __future__ import annotations
 
@@ -12,11 +12,18 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
+from simat.personas import guardar_docentes
 from simat.sesion import aceptar_alerta_si_existe, abrir_navegador, hacer_clic
+from simat.texto import normalizar
 
 TIMEOUT = 30
 XPATH_BOTON_USUARIOS = '//*[@id="pannelDash"]/div/ul/font/li[1]/a'
 RUTA_CSV_DOCENTES = Path("modelo") / "docentes.csv"
+
+# La tabla de SGES lista todos los usuarios; su tercera columna es "Tipo de usuario".
+# Solo sirve para filtrar: no se guarda en el CSV.
+INDICE_TIPO_USUARIO = 2
+TIPO_DOCENTE = "docente"
 
 
 def _normalizar_texto(valor: str) -> str:
@@ -54,6 +61,14 @@ def _indices_id_nombre(encabezados: list[str]) -> tuple[int, int]:
     return idx_id, idx_nombre
 
 
+def _es_docente(valores: list[str]) -> bool:
+    """True si el tipo de usuario es exactamente "Docente" (sin importar mayúsculas)."""
+    return (
+        len(valores) > INDICE_TIPO_USUARIO
+        and normalizar(valores[INDICE_TIPO_USUARIO]) == TIPO_DOCENTE
+    )
+
+
 def _parece_fila_encabezado(valores: list[str]) -> bool:
     texto = " ".join(_normalizar_texto(v).lower() for v in valores)
     pistas = ("nombre", "docente", "id", "ident", "cedula", "cédula", "usuario", "correo")
@@ -64,7 +79,8 @@ def extraer_tabla_docentes(html: str) -> list[dict[str, str]]:
     """Extrae docentes de la tabla HTML de SGES.
 
     Busca el contenedor `div.art-postcontent` y toma la primera tabla.
-    Retorna filas normalizadas con las columnas: Id, Nombre.
+    Retorna filas normalizadas con las columnas Id y Nombre, únicamente de los
+    usuarios cuyo tipo es "Docente".
     """
     soup = BeautifulSoup(html or "", "html.parser")
     contenedor = soup.find("div", class_="art-postcontent")
@@ -90,7 +106,12 @@ def extraer_tabla_docentes(html: str) -> list[dict[str, str]]:
             continue
 
         # Detectar encabezado para ubicar columnas Id/Nombre.
-        if celdas_th or (not encabezado_detectado and _parece_fila_encabezado(valores)):
+        # Una fila de tipo "Docente" son datos, aunque contenga esa palabra.
+        if celdas_th or (
+            not encabezado_detectado
+            and not _es_docente(valores)
+            and _parece_fila_encabezado(valores)
+        ):
             idx_id, idx_nombre = _indices_id_nombre(valores)
             encabezado_detectado = True
             continue
@@ -100,7 +121,7 @@ def extraer_tabla_docentes(html: str) -> list[dict[str, str]]:
             continue
 
         valores_td = [_normalizar_texto(celda.get_text(" ", strip=True)) for celda in celdas_td]
-        if not any(valores_td):
+        if not _es_docente(valores_td):
             continue
 
         id_valor = valores_td[idx_id] if idx_id < len(valores_td) else ""
@@ -147,7 +168,7 @@ def guardar_docentes_csv(registros: list[dict[str, str]], ruta: Path = RUTA_CSV_
 
 
 def cargar_docentes_sges(driver: WebDriver | None = None) -> Path:
-    """Inicia sesión en SGES, extrae la tabla de docentes y guarda el CSV."""
+    """Inicia sesión en SGES, extrae los docentes y los guarda en la base local y el CSV."""
     from sincronizar_matriculas_sges import obtener_credenciales_sges
 
     credenciales = obtener_credenciales_sges()
@@ -177,9 +198,17 @@ def cargar_docentes_sges(driver: WebDriver | None = None) -> Path:
         aceptar_alerta_si_existe(driver)
 
         registros = extraer_tabla_docentes(driver.page_source)
-        ruta = guardar_docentes_csv(registros)
-        print(f"Docentes exportados: {len(registros)} registro(s) -> {ruta}")
-        return ruta
+        if not registros:
+            # Se conserva la nómina anterior en lugar de reemplazarla por una vacía.
+            raise ValueError("SGES no mostró usuarios de tipo Docente.")
+        nuevos = guardar_docentes(registros)
+        print(f"Docentes en SGES: {len(registros)}. Nuevos en la base local: {nuevos}.")
+        try:
+            guardar_docentes_csv(registros)
+        except PermissionError:
+            # Abierto en Excel o LibreOffice: los datos ya están en la base local.
+            print(f"No se actualizó {RUTA_CSV_DOCENTES}: está abierto en otro programa.")
+        return RUTA_CSV_DOCENTES
     finally:
         if driver_propio:
             try:
@@ -197,10 +226,13 @@ class CargadorDocentesSGES:
             print(f"Proceso de carga de docentes finalizado. Archivo: {ruta}")
         except TimeoutException:
             print("No se pudo completar la carga de docentes: la página tardó demasiado en responder.")
+            raise  # La interfaz debe avisar del fallo y no marcar el proceso como realizado.
         except (InvalidSessionIdException, WebDriverException) as exc:
             print(f"No se pudo completar la carga de docentes por un error del navegador: {exc}")
+            raise
         except Exception as exc:
             print(f"No se pudo completar la carga de docentes: {exc}")
+            raise
         finally:
             if esperar_enter:
                 try:

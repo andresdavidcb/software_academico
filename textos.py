@@ -173,15 +173,30 @@ class TextosDocentes:
     )
 
     TAB_SGES = "Docentes SGES"
+    TAB_LISTADO = "Listado docentes"
+    DESC_TAB_LISTADO = "Docentes guardados en este equipo."
     DESC_TAB_SGES = "Consulta de docentes registrados en SGES."
     ID_PROCESO = "docentes_sges"
     TITULO_TARJETA = "Obtener docentes SGES"
     DESCRIPCION_TARJETA = (
-        "Inicia sesión en SGES, consulta la lista de docentes y guarda el resultado en "
-        "modelo/docentes.csv."
+        "Inicia sesión en SGES, consulta la lista de docentes y la muestra en la pestaña "
+        "Listado docentes."
     )
     BOTON_INICIAL = "Obtener docentes SGES"
     STATUS_PROCESO = "Obteniendo docentes desde SGES..."
+
+    # Campo de la tabla personas: (título de la columna, ancho).
+    COLUMNAS_LISTADO = {
+        "nombre": ("Nombre", 165),
+        "tipo_documento": ("Tipo de documento", 142),
+        "numero_documento": ("N.º documento", 98),
+        "rol": ("Rol", 68),
+        "tipo_nombramiento": ("Nombramiento", 102),
+    }
+    LISTADO_VACIO = "Aún no hay docentes. Cárgalos desde la pestaña Docentes SGES."
+    LISTADO_AYUDA = "{total} docentes. Haz doble clic en un dato para editarlo."
+    DATO_GUARDADO = "Dato guardado: {nombre}."
+    ERROR_GUARDAR = "No se pudo guardar el dato. Intenta de nuevo."
 
 
 class TextosPerfil:

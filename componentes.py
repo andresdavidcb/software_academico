@@ -8,7 +8,7 @@ recibirlos por inyección de dependencias (y sustituirlos en pruebas).
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
 from textos import TextosProcesos
@@ -360,6 +360,29 @@ def crear_tarjeta_formulario(
     cuerpo.grid_columnconfigure(0, weight=1)
     cuerpo.grid_columnconfigure(1, weight=1)
     return cuerpo
+
+
+def crear_tabla(
+    parent: tk.Frame, columnas: dict[str, tuple[str, int]], colores: dict[str, str]
+) -> tuple[ttk.Treeview, ttk.Scrollbar]:
+    """Crea una tabla con barra vertical. ``columnas``: clave -> (título, ancho)."""
+    estilo = ttk.Style(parent)
+    estilo.configure("EduSync.Treeview", font=("Segoe UI", 10), rowheight=30)
+    estilo.configure("EduSync.Treeview.Heading", font=("Segoe UI", 9, "bold"))
+    zona = tk.Frame(parent, bg=colores["card"])
+    zona.pack(fill="both", expand=True)
+    tabla = ttk.Treeview(
+        zona, columns=tuple(columnas), show="headings",
+        selectmode="browse", style="EduSync.Treeview", height=4,
+    )
+    for clave, (titulo, ancho) in columnas.items():
+        tabla.heading(clave, text=titulo, anchor="w")
+        tabla.column(clave, width=ancho, minwidth=60, anchor="w")
+    barra = ttk.Scrollbar(zona, orient="vertical", command=tabla.yview)
+    tabla.configure(yscrollcommand=barra.set)
+    barra.pack(side="right", fill="y")
+    tabla.pack(side="left", fill="both", expand=True)
+    return tabla, barra
 
 
 def etiqueta_estado_realizado(parent: tk.Frame, colores: dict[str, str]) -> tk.Label:
