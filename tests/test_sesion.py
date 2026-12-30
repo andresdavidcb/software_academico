@@ -40,8 +40,19 @@ def test_obtener_credenciales_faltantes(
         lambda portal: CredencialesPortal(portal=portal, url="", usuario="", contrasena=""),
     )
 
-    with pytest.raises(ValueError, match="SIMAT_URL"):
+    with pytest.raises(ValueError, match="SIMAT_USUARIO"):
         obtener_credenciales()
+
+
+def test_simat_usa_la_direccion_oficial_sin_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from simat.configuracion import CredencialesPortal
+
+    monkeypatch.setenv("SIMAT_URL", "")
+    monkeypatch.setattr(
+        "simat.configuracion.obtener_credenciales_portal",
+        lambda portal: CredencialesPortal(portal=portal, url="", usuario="u", contrasena="c"),
+    )
+    assert obtener_credenciales() == Credenciales(sesion.URL_SIMAT, "u", "c")
 
 
 def test_abrir_navegador_traduce_el_error(

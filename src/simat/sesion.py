@@ -77,6 +77,10 @@ class Credenciales:
     contrasena: str
 
 
+# Dirección oficial, la misma para todas las instituciones. SIMAT_URL la reemplaza.
+URL_SIMAT = "https://www.sistemamatriculas.gov.co/simat/app"
+
+
 def obtener_credenciales() -> Credenciales:
     """Carga URL y credenciales de SIMAT.
 
@@ -84,7 +88,7 @@ def obtener_credenciales() -> Credenciales:
     con DPAPI). Si no hay usuario/contraseña configurados, cae al archivo ``.env``.
     """
     cargar_env()
-    url = os.getenv("SIMAT_URL", "").strip()
+    url = os.getenv("SIMAT_URL", "").strip() or URL_SIMAT
     usuario = os.getenv("SIMAT_USUARIO", "").strip()
     contrasena = os.getenv("SIMAT_CONTRASENA", "")
 
@@ -99,8 +103,6 @@ def obtener_credenciales() -> Credenciales:
         pass
 
     faltantes = []
-    if not url:
-        faltantes.append("SIMAT_URL")
     if not usuario:
         faltantes.append("SIMAT_USUARIO (o Configuración)")
     if not contrasena:

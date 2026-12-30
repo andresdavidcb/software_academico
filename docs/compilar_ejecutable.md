@@ -18,8 +18,7 @@ El programa compilado es autocontenido e incluye el quita-fondo con IA
    que abren SIMAT o SGES. El ejecutable ya incluye Selenium y el gestor de
    controladores (`selenium-manager.exe`) para localizar/descargar ChromeDriver,
    pero el navegador Chrome lo instala el usuario (o la institución).
-6. Para SIMAT, la URL se lee desde `SIMAT_URL` en el archivo **`.env`** colocado
-   **junto a `EduSync.exe`** (no dentro de `_internal`). Las credenciales de los
+6. No hace falta ningún archivo `.env`. Las credenciales de los
    portales se guardan en Configuración dentro del programa (cifradas con DPAPI).
 
 ## Para desarrolladores que compilan desde `git clone`
@@ -90,7 +89,15 @@ type build_assets\autotest\salida.json
 ```
 
 Debe mostrar `"ok": true` y `"alpha_extrema": [0, 255]` (o similar con mínimo 0).
-Luego ejecuta la interfaz normal:
+
+Autoprueba de conexión con el servidor de acceso (necesita internet, no `.env`):
+
+```bat
+dist\EduSync\EduSync.exe --check-login build_assets\autotest\login.json
+type build_assets\autotest\login.json
+```
+
+Debe mostrar `"ok": true`. Luego ejecuta la interfaz normal:
 
 ```bat
 dist\EduSync\EduSync.exe

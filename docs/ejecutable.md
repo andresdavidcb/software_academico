@@ -4,9 +4,9 @@
 Ejecuta `dist\EduSync\EduSync.exe` conservando intacta la carpeta `_internal\` junto al ejecutable.
 
 ## Configuración
-Para **desarrollo local**, EduSync busca `.env` junto a `EduSync.exe` o en el directorio desde el que se lanza. Consulta `.env.example` para las variables.
+El ejecutable **no necesita `.env`**: el inicio de sesión usa Supabase Auth y la dirección de SIMAT viene incluida.
 
-> **Seguridad al distribuir a clientes:** no entregues `.env` con `SUPABASE_DB_URL` junto al ejecutable. Esa cadena contiene la contraseña del superusuario `postgres` de la base de datos y cualquiera con acceso a la carpeta puede abrirla con un Bloc de notas y tomar control total de Supabase. Meter el `.env` dentro del `.exe` tampoco lo protege (PyInstaller es extraíble). La guía para eliminar por completo `.env` y los secretos de la versión distribuida está en [`migracion_auth_supabase_segura.md`](./migracion_auth_supabase_segura.md).
+> **Seguridad:** no entregues nunca un `.env` con `SUPABASE_DB_URL`. Contiene la contraseña de administrador de la base de datos y solo lo usa `scripts/administrar_supabase.py` en el equipo de desarrollo.
 >
 > Las credenciales de portales (SGES, SIMAT) y los datos institucionales ya se guardan en la base de datos local `modelo/edusync.db` (contraseñas protegidas con DPAPI de Windows), configurables desde la pestaña **Configuración** de la app.
 

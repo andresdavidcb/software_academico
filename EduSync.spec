@@ -39,6 +39,7 @@ SELENIUM_SUBMODULOS = (
 HIDDEN_IMPORTS = list(dict.fromkeys([
     'simat',
     'simat.auth',
+    'simat.supabase_publico',
     'simat.configuracion',
     'simat.entorno',
     'simat.estado',
@@ -88,10 +89,7 @@ HIDDEN_IMPORTS = list(dict.fromkeys([
     'h11',
     'urllib3',
     'certifi',
-    # BD, archivos Excel y variables de entorno.
-    'psycopg',
-    'psycopg.pq',
-    'psycopg_binary',
+    # Archivos Excel y variables de entorno.
     'openpyxl',
     'dotenv',
     'PIL',
@@ -111,7 +109,8 @@ a = Analysis(
     runtime_hooks=[],
     # Excluimos numba/pymatting/llvmlite (se sustituyen por stubs ligeros en
     # simat.imagenes al no usarse alpha_matting) para ahorrar ~150 MB y 2 min de arranque IA.
-    excludes=['pymatting', 'numba', 'llvmlite'],
+    # psycopg solo lo usa scripts/administrar_supabase.py: el cliente no toca la BD.
+    excludes=['pymatting', 'numba', 'llvmlite', 'psycopg', 'psycopg_binary'],
     noarchive=False,
     optimize=0,
 )

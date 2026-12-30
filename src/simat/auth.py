@@ -1,20 +1,29 @@
-"""Autenticación de usuarios de EduSync contra Supabase (PostgreSQL)."""
+"""Autenticación de usuarios de EduSync con Supabase Auth (HTTPS).
+
+La aplicación solo conoce datos públicos (``supabase_publico``). La contraseña la
+comprueba el servidor, y ``mi_contexto()`` indica el rol y si el acceso está vigente.
+"""
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import os
-import secrets
+import json
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
+from typing import Any
 
-from simat.entorno import cargar_env
+from simat.supabase_publico import (
+    DOMINIO_CORREO_INTERNO,
+    SUPABASE_LLAVE_PUBLICA,
+    SUPABASE_URL,
+)
 
-try:
-    import psycopg
-except Exception:  # pragma: no cover - dependencia opcional en runtime
-    psycopg = None  # type: ignore[assignment]
+TIEMPO_MAXIMO_S = 15
+
+MSG_SIN_CONEXION = (
+    "No se pudo conectar con el servidor de EduSync. "
+    "Revisa tu conexión a internet e intenta de nuevo."
+)
 
 
 @dataclass(frozen=True)
@@ -25,238 +34,83 @@ class UsuarioApp:
 
 
 class AuthError(RuntimeError):
-    """Error de autenticación/conexión."""
+    """Error de autenticación/conexión, con un mensaje apto para el usuario."""
 
 
-def _obtener_db_url() -> str:
-    cargar_env()
-    url = (os.getenv("SUPABASE_DB_URL") or "").strip()
-    if url:
-        if url.startswith("http://") or url.startswith("https://"):
-            raise AuthError(
-                "SUPABASE_DB_URL debe ser la URI de conexión PostgreSQL (postgresql://...), "
-                "no la URL REST de Supabase."
-            )
-        return url
-
-    # Compatibilidad con variables separadas.
-    host = (os.getenv("SUPABASE_DB_HOST") or "").strip()
-    name = (os.getenv("SUPABASE_DB_NAME") or "").strip()
-    user = (os.getenv("SUPABASE_DB_USER") or "").strip()
-    password = os.getenv("SUPABASE_DB_PASSWORD") or ""
-    port = (os.getenv("SUPABASE_DB_PORT") or "5432").strip()
-    sslmode = (os.getenv("SUPABASE_DB_SSLMODE") or "require").strip()
-    if all([host, name, user, password]):
-        return (
-            f"host={host} port={port} dbname={name} user={user} "
-            f"password={password} sslmode={sslmode}"
-        )
-
-    raise AuthError(
-        "Falta configuración de base de datos. Define SUPABASE_DB_URL en .env."
+def _http_json(
+    metodo: str, ruta: str, cuerpo: dict[str, Any] | None = None, token: str | None = None
+) -> tuple[int, Any]:
+    """Llama a Supabase y devuelve ``(código HTTP, respuesta JSON)``."""
+    peticion = urllib.request.Request(
+        SUPABASE_URL + ruta,
+        data=None if cuerpo is None else json.dumps(cuerpo).encode("utf-8"),
+        method=metodo,
+        headers={"apikey": SUPABASE_LLAVE_PUBLICA, "Content-Type": "application/json"},
     )
-
-
-def _conexion():
-    if psycopg is None:
-        raise AuthError("No está instalado el conector de base de datos (psycopg).")
-    return psycopg.connect(_obtener_db_url(), connect_timeout=10)
-
-
-def hash_password(password: str, iterations: int = 200_000) -> str:
-    """Genera hash PBKDF2-SHA256 compatible con este módulo."""
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
-    return "pbkdf2_sha256${}${}${}".format(
-        iterations,
-        base64.b64encode(salt).decode("ascii"),
-        base64.b64encode(dk).decode("ascii"),
-    )
-
-
-def verificar_password(password: str, password_hash: str) -> bool:
-    """Verifica contraseña contra hash PBKDF2 o texto plano legado."""
-    if not password_hash:
-        return False
-    if not password_hash.startswith("pbkdf2_sha256$"):
-        # Compatibilidad temporal con contraseña en texto plano.
-        return hmac.compare_digest(password, password_hash)
-
+    if token:
+        peticion.add_header("Authorization", f"Bearer {token}")
     try:
-        _, iter_str, salt_b64, hash_b64 = password_hash.split("$", 3)
-        iterations = int(iter_str)
-        salt = base64.b64decode(salt_b64.encode("ascii"))
-        esperado = base64.b64decode(hash_b64.encode("ascii"))
-    except Exception:
-        return False
+        try:
+            with urllib.request.urlopen(peticion, timeout=TIEMPO_MAXIMO_S) as respuesta:
+                estado, crudo = respuesta.status, respuesta.read()
+        except urllib.error.HTTPError as error:
+            estado, crudo = error.code, error.read()
+    except OSError as error:
+        raise AuthError(MSG_SIN_CONEXION) from error
+    try:
+        return estado, json.loads(crudo) if crudo else None
+    except ValueError:
+        return estado, None
 
-    calculado = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, iterations
+
+def correo_de_usuario(usuario: str) -> str:
+    """Correo con el que Supabase identifica a la persona (interno si no es un correo)."""
+    usuario = usuario.strip().lower()
+    return usuario if "@" in usuario else f"{usuario}@{DOMINIO_CORREO_INTERNO}"
+
+
+def _iniciar_sesion(usuario: str, contrasena: str) -> str:
+    """Comprueba la contraseña en el servidor y devuelve el token de la sesión."""
+    estado, datos = _http_json(
+        "POST",
+        "/auth/v1/token?grant_type=password",
+        {"email": correo_de_usuario(usuario), "password": contrasena},
     )
-    return hmac.compare_digest(calculado, esperado)
-
-
-def _obtener_tabla_usuarios() -> str:
-    cargar_env()
-    tabla = (os.getenv("SUPABASE_USERS_TABLE") or "users").strip()
-    # Seguridad básica: solo permitir nombre simple de tabla.
-    if not tabla.replace("_", "").isalnum():
-        return "users"
-    return tabla
-
-
-def _obtener_fuente_auth() -> str:
-    """Fuente de autenticación: db, env o auto."""
-    cargar_env()
-    fuente = (os.getenv("AUTH_SOURCE") or "auto").strip().lower()
-    if fuente in {"db", "env", "auto"}:
-        return fuente
-    return "auto"
-
-
-def _credenciales_env_configuradas() -> bool:
-    user = (os.getenv("app_user") or os.getenv("APP_USER") or "").strip()
-    password = os.getenv("app_password") or os.getenv("APP_PASSWORD") or ""
-    return bool(user and password)
-
-
-def autenticar_usuario_env(username: str, password: str) -> UsuarioApp:
-    """Autenticación temporal/local usando credenciales del .env."""
-    cargar_env()
-    esperado_user = (os.getenv("app_user") or os.getenv("APP_USER") or "").strip()
-    esperado_pass = os.getenv("app_password") or os.getenv("APP_PASSWORD") or ""
-    if not esperado_user or not esperado_pass:
-        raise AuthError("Faltan app_user/app_password en .env para login temporal.")
-    if (username or "").strip() != esperado_user or (password or "") != esperado_pass:
+    datos = datos if isinstance(datos, dict) else {}
+    if estado == 200 and datos.get("access_token"):
+        return str(datos["access_token"])
+    if estado == 429:
+        raise AuthError("Demasiados intentos. Espera unos minutos e intenta de nuevo.")
+    if datos.get("error_code") == "email_not_confirmed":
+        raise AuthError("Tu cuenta aún no está activada. Contacta al administrador.")
+    if datos.get("error_code") == "user_banned":
+        raise AuthError("Tu cuenta está inhabilitada. Contacta al administrador.")
+    if datos.get("error_code") in {"invalid_credentials", "validation_failed"}:
         raise AuthError("Usuario o contraseña incorrectos.")
-    return UsuarioApp(username=esperado_user, estado="active", rol="admin")
+    raise AuthError(MSG_SIN_CONEXION)
 
 
 def autenticar_usuario(username: str, password: str) -> UsuarioApp:
-    """Valida usuario/contraseña y estado.
-
-    Fuente flexible:
-    - AUTH_SOURCE=db  -> solo base de datos (Supabase)
-    - AUTH_SOURCE=env -> solo .env (temporal)
-    - AUTH_SOURCE=auto (default) -> intenta DB y si falla usa .env si está configurado
-    """
+    """Valida usuario, contraseña y vigencia del acceso."""
     usuario = (username or "").strip()
-    clave = password or ""
-    if not usuario or not clave:
+    if not usuario or not password:
         raise AuthError("Ingresa usuario y contraseña.")
 
-    fuente = _obtener_fuente_auth()
-    if fuente == "env":
-        return autenticar_usuario_env(usuario, clave)
-
-    if fuente == "db":
-        return _autenticar_usuario_db(usuario, clave)
-
-    # auto
-    try:
-        return _autenticar_usuario_db(usuario, clave)
-    except AuthError as error_db:
-        if _credenciales_env_configuradas():
-            try:
-                return autenticar_usuario_env(usuario, clave)
-            except AuthError:
-                pass
-        raise error_db
-
-
-def _autenticar_usuario_db(username: str, password: str) -> UsuarioApp:
-    """Valida usuario/contraseña y estado en Supabase/Postgres."""
-    usuario = (username or "").strip()
-    clave = password or ""
-
-    tabla = _obtener_tabla_usuarios()
-    consultas = [
-        (
-            f"""
-            select name, password, user_state
-            from public.{tabla}
-            where lower(name) = lower(%s)
-            limit 1
-            """,
-            "name_password_user_state",
-        ),
-        # Compatibilidad con esquema anterior.
-        (
-            """
-            select username, password_hash, estado, coalesce(rol, 'usuario') as rol
-            from public.app_usuarios
-            where lower(username) = lower(%s)
-            limit 1
-            """,
-            "app_usuarios",
-        ),
-    ]
-
-    fila = None
-    esquema = None
-    errores_consulta: dict[str, Exception] = {}
-    try:
-        with _conexion() as conn:
-            with conn.cursor() as cur:
-                for consulta, nombre_esquema in consultas:
-                    try:
-                        cur.execute(consulta, (usuario,))
-                        fila = cur.fetchone()
-                        esquema = nombre_esquema
-                        if fila is not None:
-                            break
-                    except Exception as e:
-                        # Si la tabla no existe, probar siguiente esquema.
-                        tabla_ref = (
-                            f"public.{tabla}"
-                            if nombre_esquema == "name_password_user_state"
-                            else "public.app_usuarios"
-                        )
-                        errores_consulta[tabla_ref] = e
-                        conn.rollback()
-                        continue
-    except AuthError:
-        raise
-    except Exception as error:
-        raise AuthError(f"No se pudo conectar con la base de datos: {error}") from error
-
-    if fila is None and errores_consulta and esquema is None:
-        primaria = f"public.{tabla}"
-        if primaria in errores_consulta:
-            detalle = errores_consulta[primaria]
-        else:
-            primera_tabla, detalle = next(iter(errores_consulta.items()))
-        raise AuthError(
-            f"No se pudo consultar la tabla '{primaria}' de la base de datos "
-            f"(revisa SUPABASE_USERS_TABLE): {detalle}"
-        ) from detalle
-
-    if not fila:
-        raise AuthError("Usuario o contraseña incorrectos.")
-
-    if esquema == "app_usuarios":
-        username_db, password_hash_db, estado, rol = fila
-        if not verificar_password(clave, password_hash_db or ""):
-            raise AuthError("Usuario o contraseña incorrectos.")
-        estado_normalizado = str(estado or "").strip().lower()
-        if estado_normalizado != "activo":
-            raise AuthError("Tu cuenta está inhabilitada. Contacta al administrador.")
-        return UsuarioApp(
-            username=str(username_db),
-            estado=estado_normalizado,
-            rol=str(rol or "usuario"),
-        )
-
-    username_db, password_db, user_state = fila
-    if not verificar_password(clave, password_db or ""):
-        raise AuthError("Usuario o contraseña incorrectos.")
-
-    estado_normalizado = str(user_state or "").strip().lower()
-    if estado_normalizado != "active":
+    token = _iniciar_sesion(usuario, password)
+    estado, contexto = _http_json("POST", "/rest/v1/rpc/mi_contexto", {}, token)
+    if estado != 200:
+        raise AuthError(MSG_SIN_CONEXION)
+    if not isinstance(contexto, dict) or not contexto.get("username"):
+        raise AuthError("Tu usuario no tiene acceso a EduSync. Contacta al administrador.")
+    if contexto.get("user_state") != "active":
         raise AuthError("Tu cuenta está inhabilitada. Contacta al administrador.")
+    if contexto.get("institucion_estado") not in (None, "activa"):
+        raise AuthError("El acceso de tu institución está suspendido. Contacta al administrador.")
+    if contexto.get("vencida"):
+        raise AuthError("La licencia de tu cuenta está vencida. Contacta al administrador.")
 
     return UsuarioApp(
-        username=str(username_db),
-        estado=estado_normalizado,
-        rol="usuario",
+        username=str(contexto["username"]),
+        estado="active",
+        rol=str(contexto.get("rol") or "usuario"),
     )

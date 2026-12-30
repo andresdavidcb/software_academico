@@ -30,10 +30,12 @@ python -m pip install -e ".[dev]"
 
 ## Configuración
 
-Crea un archivo `.env` en la raíz del proyecto (no se versiona):
+Los datos se diligencian en la sección Configuración de la aplicación. Para el
+inicio de sesión y los usuarios, consulta `docs/supabase_login_setup.md`.
+
+Opcionalmente, en desarrollo, un archivo `.env` en la raíz (no se versiona):
 
 ```dotenv
-SIMAT_URL=https://...
 SIMAT_USUARIO=...
 SIMAT_CONTRASENA=...
 ```

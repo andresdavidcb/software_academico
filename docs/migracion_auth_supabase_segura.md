@@ -9,7 +9,7 @@ Quedan documentadas las dos opciones analizadas:
 - **Opción A — RPC + RLS conservando `public.users` (alternativa rápida si algún día se quiere una solución más corta).**
   Mantiene la tabla actual `public.users`, bloquea su lectura directa y expone únicamente una función `login_app(...)` en el servidor.
 
-> **Estado actual:** ninguna de las dos está implementada todavía. El login actual (`src/simat/auth.py`) sigue conectando directo a PostgreSQL con `psycopg` usando `SUPABASE_DB_URL`. Mientras eso no cambie, **nunca distribuyas a un cliente un equipo con `.env` que contenga `SUPABASE_DB_URL`**.
+> **Estado actual:** la Opción B está implementada en el código (sin `app_releases` ni pantalla de administración, que quedan para más adelante). La puesta en marcha y la gestión de usuarios están en [`supabase_login_setup.md`](./supabase_login_setup.md); el SQL vigente es `supabase/01_login_seguro.sql`, más restrictivo que el ejemplo de B.3. Este documento se conserva como referencia del diseño.
 
 ---
 

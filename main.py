@@ -84,6 +84,7 @@ def _autotest_dependencias(ruta_salida: Path) -> int:
         "sincronizar_matriculas_sges",
         "simat.sesion",
         "simat.auth",
+        "simat.supabase_publico",
         "simat.configuracion",
         "simat.estado",
         # WebDriver / Selenium y carga dinámica
@@ -124,8 +125,6 @@ def _autotest_dependencias(ruta_salida: Path) -> int:
         "soupsieve",
         "openpyxl",
         "dotenv",
-        "psycopg",
-        "psycopg_binary",
         "urllib3",
         "certifi",
         "PIL.Image",
@@ -201,7 +200,37 @@ def _autotest_dependencias(ruta_salida: Path) -> int:
     return 0 if info["ok"] else 1
 
 
+def _autotest_login(ruta_salida: Path) -> int:
+    """Comprueba que el .exe llega al servidor de acceso (requiere internet).
+
+    Usa un usuario inexistente: lo correcto es que el servidor lo rechace.
+    """
+    import json
+
+    from simat.auth import AuthError, autenticar_usuario
+
+    try:
+        autenticar_usuario("autotest-inexistente", "autotest")
+        mensaje = "El servidor aceptó un usuario inexistente"
+    except AuthError as error:
+        mensaje = str(error)
+    ok = mensaje == "Usuario o contraseña incorrectos."
+    ruta_salida.parent.mkdir(parents=True, exist_ok=True)
+    ruta_salida.write_text(
+        json.dumps({"ok": ok, "respuesta": mensaje}, ensure_ascii=False), encoding="utf-8"
+    )
+    return 0 if ok else 1
+
+
 def main() -> int:
+    if "--check-login" in sys.argv:
+        idx = sys.argv.index("--check-login")
+        salida = (
+            Path(sys.argv[idx + 1])
+            if idx + 1 < len(sys.argv)
+            else Path("autotest_login.json")
+        )
+        return _autotest_login(salida)
     if "--check-deps" in sys.argv:
         idx = sys.argv.index("--check-deps")
         salida = (

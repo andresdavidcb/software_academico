@@ -1,96 +1,136 @@
-from unittest.mock import MagicMock
+"""Pruebas del inicio de sesión con Supabase Auth (sin red)."""
+
+from __future__ import annotations
+
+import io
+import urllib.error
+from pathlib import Path
 
 import pytest
 
 from simat import auth
-from simat.auth import AuthError, autenticar_usuario, hash_password, verificar_password
+from simat.auth import AuthError, autenticar_usuario
+
+CONTEXTO = {
+    "username": "andrew",
+    "rol": "usuario",
+    "user_state": "active",
+    "institucion_estado": None,
+    "vencida": False,
+}
 
 
-def test_hash_y_verificacion_password() -> None:
-    hashed = hash_password("clave-segura", iterations=1000)
-    assert hashed.startswith("pbkdf2_sha256$1000$")
-    assert verificar_password("clave-segura", hashed)
-    assert not verificar_password("otra-clave", hashed)
-    assert verificar_password("texto-plano", "texto-plano")
-    assert not verificar_password("otra", "")
+@pytest.fixture
+def servidor(monkeypatch: pytest.MonkeyPatch):
+    """Simula Supabase; guarda las llamadas y permite cambiar las respuestas."""
+    respuestas = {
+        "token": (200, {"access_token": "tok"}),
+        "mi_contexto": (200, dict(CONTEXTO)),
+    }
+    llamadas = []
+
+    def falso(metodo, ruta, cuerpo=None, token=None):
+        llamadas.append((ruta, cuerpo, token))
+        return respuestas["mi_contexto" if "mi_contexto" in ruta else "token"]
+
+    monkeypatch.setattr(auth, "_http_json", falso)
+    return respuestas, llamadas
 
 
-def test_autenticar_usuario_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AUTH_SOURCE", "env")
-    monkeypatch.setenv("app_user", "andrew")
-    monkeypatch.setenv("app_password", "123456")
-
-    usuario = autenticar_usuario(" andrew ", "123456")
-    assert usuario.username == "andrew"
-    assert usuario.estado == "active"
-
-    with pytest.raises(AuthError, match="incorrectos"):
-        autenticar_usuario("andrew", "mal")
+def test_login_correcto(servidor) -> None:
+    _, llamadas = servidor
+    usuario = autenticar_usuario(" Andrew ", "secreta")
+    assert (usuario.username, usuario.estado, usuario.rol) == ("andrew", "active", "usuario")
+    assert llamadas[0][1] == {"email": "andrew@edusync.local", "password": "secreta"}
+    # El contexto se pide con la sesión de la persona, no solo con la llave pública.
+    assert llamadas[1][2] == "tok"
 
 
-def _db_mock(fila, error=None):
-    cursor = MagicMock()
-    if error is not None:
-        cursor.execute.side_effect = error
-    else:
-        cursor.fetchone.return_value = fila
-    cursor.__enter__.return_value = cursor
-    conn = MagicMock()
-    conn.cursor.return_value = cursor
-    conn.__enter__.return_value = conn
-    return conn, cursor
+def test_admite_correo_real(servidor) -> None:
+    autenticar_usuario("Admin@Correo.com", "x")
+    assert servidor[1][0][1]["email"] == "admin@correo.com"
+
+
+@pytest.mark.parametrize("usuario,clave", [("", "x"), ("  ", "x"), ("andrew", "")])
+def test_campos_vacios_no_llaman_al_servidor(servidor, usuario, clave) -> None:
+    with pytest.raises(AuthError, match="Ingresa"):
+        autenticar_usuario(usuario, clave)
+    assert servidor[1] == []
 
 
 @pytest.mark.parametrize(
-    ("fila", "esperado"),
+    "respuesta,mensaje",
     [
-        (("andrew", hash_password("secreta", iterations=1000), "active"), "andrew"),
+        ((400, {"error_code": "invalid_credentials"}), "incorrectos"),
+        ((400, {"error_code": "email_not_confirmed"}), "activada"),
+        ((400, {"error_code": "user_banned"}), "inhabilitada"),
+        ((429, {}), "Demasiados intentos"),
+        ((500, None), "conectar"),
+        ((200, {}), "conectar"),
     ],
 )
-def test_autenticar_db_activo(
-    monkeypatch: pytest.MonkeyPatch, fila, esperado: str
-) -> None:
-    monkeypatch.setenv("AUTH_SOURCE", "db")
-    monkeypatch.setenv("SUPABASE_USERS_TABLE", "users")
-    conn, cursor = _db_mock(fila)
-    monkeypatch.setattr(auth, "_conexion", lambda: conn)
-
-    usuario = autenticar_usuario("andrew", "secreta")
-    assert usuario.username == esperado
-    assert usuario.estado == "active"
-    assert "from public.users" in cursor.execute.call_args.args[0]
+def test_login_rechazado(servidor, respuesta, mensaje) -> None:
+    respuestas, llamadas = servidor
+    respuestas["token"] = respuesta
+    with pytest.raises(AuthError, match=mensaje):
+        autenticar_usuario("andrew", "x")
+    assert len(llamadas) == 1
 
 
-def test_autenticar_db_inhabilitado(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AUTH_SOURCE", "db")
-    conn, _ = _db_mock(("andrew", hash_password("secreta", iterations=1000), "inactive"))
-    monkeypatch.setattr(auth, "_conexion", lambda: conn)
+@pytest.mark.parametrize(
+    "cambio,mensaje",
+    [
+        ({"user_state": "suspended"}, "inhabilitada"),
+        ({"user_state": None}, "inhabilitada"),
+        ({"institucion_estado": "suspendida"}, "institución está suspendido"),
+        ({"vencida": True}, "vencida"),
+    ],
+)
+def test_acceso_no_vigente(servidor, cambio, mensaje) -> None:
+    servidor[0]["mi_contexto"] = (200, CONTEXTO | cambio)
+    with pytest.raises(AuthError, match=mensaje):
+        autenticar_usuario("andrew", "x")
 
-    with pytest.raises(AuthError, match="inhabilitada"):
-        autenticar_usuario("andrew", "secreta")
+
+@pytest.mark.parametrize("respuesta,mensaje", [((200, None), "no tiene acceso"), ((404, {}), "conectar")])
+def test_sin_perfil_o_sin_servicio_no_entra(servidor, respuesta, mensaje) -> None:
+    servidor[0]["mi_contexto"] = respuesta
+    with pytest.raises(AuthError, match=mensaje):
+        autenticar_usuario("andrew", "x")
 
 
-def test_autenticar_db_password_incorrecta(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AUTH_SOURCE", "db")
-    conn, _ = _db_mock(("andrew", hash_password("secreta", iterations=1000), "active"))
-    monkeypatch.setattr(auth, "_conexion", lambda: conn)
-
+def test_env_no_permite_saltarse_el_login(servidor, monkeypatch) -> None:
+    servidor[0]["token"] = (400, {"error_code": "invalid_credentials"})
+    for clave, valor in {
+        "AUTH_SOURCE": "env",
+        "app_user": "intruso",
+        "app_password": "123",
+        "SUPABASE_URL": "https://falso.test",
+    }.items():
+        monkeypatch.setenv(clave, valor)
     with pytest.raises(AuthError, match="incorrectos"):
-        autenticar_usuario("andrew", "mal")
+        autenticar_usuario("intruso", "123")
+    assert "falso" not in auth.SUPABASE_URL
 
 
-def test_auto_hace_fallback_a_env_si_db_falla(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("AUTH_SOURCE", "auto")
-    monkeypatch.setenv("app_user", "local")
-    monkeypatch.setenv("app_password", "clave")
+def test_http_json_errores(monkeypatch) -> None:
+    def responder(error):
+        def abrir(peticion, timeout):
+            raise error
+        monkeypatch.setattr(auth.urllib.request, "urlopen", abrir)
 
-    def fallar_db(usuario, clave):
-        raise AuthError("sin conexión")
+    responder(urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(b'{"error_code": "z"}')))
+    assert auth._http_json("GET", "/x") == (400, {"error_code": "z"})
+    responder(urllib.error.HTTPError("u", 502, "x", {}, io.BytesIO(b"<html>")))
+    assert auth._http_json("GET", "/x") == (502, None)
+    for error in (urllib.error.URLError("sin red"), TimeoutError()):
+        responder(error)
+        with pytest.raises(AuthError, match="conexión"):
+            auth._http_json("GET", "/x")
 
-    monkeypatch.setattr(auth, "_autenticar_usuario_db", fallar_db)
 
-    usuario = autenticar_usuario("local", "clave")
-    assert usuario.username == "local"
-    assert usuario.estado == "active"
+def test_el_cliente_no_contiene_accesos_privados() -> None:
+    raiz = Path(auth.__file__).parent
+    texto = (raiz / "auth.py").read_text(encoding="utf-8")
+    assert "psycopg" not in texto and "getenv" not in texto
+    assert auth.SUPABASE_LLAVE_PUBLICA.startswith("sb_publishable_")
