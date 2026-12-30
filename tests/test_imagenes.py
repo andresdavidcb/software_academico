@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from simat.imagenes import (
     cargar_imagen,
@@ -496,7 +496,8 @@ def test_etapa1_hoja_mesa_y_objetos_con_mascara_ia(monkeypatch):
     # La firma original ocupa x en [200..740], y en [210..548]; como se recorta
     # al contenido, basta comprobar que ningún píxel visible es fondo externo
     # ni papel/renglón, y que los colores visibles son tinta oscura de la firma.
-    arr = np.array(resultado)
+    # int: en uint8 la resta r - b desborda y los azules parecerían madera.
+    arr = np.array(resultado).astype(int)
     r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
     vis = a >= 110
     n_vis = int(vis.sum())
@@ -530,7 +531,8 @@ def test_etapa1_con_ia_real_u2net_elimina_fondo_externo():
     assert info["hoja_detectada"] is True
     assert info["accion"] == "fondo_removido"
 
-    arr = np.array(resultado)
+    # int: en uint8 la resta r - b desborda y los azules parecerían madera.
+    arr = np.array(resultado).astype(int)
     r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
     vis = a >= 110
     n_vis = int(vis.sum())
@@ -571,3 +573,149 @@ def test_raya_horizontal_unica_de_firma_no_se_borra_como_renglon():
     h = resultado.size[1]
     banda_baja = vis[int(h * 0.82):]
     assert int(banda_baja.sum()) > 300
+
+
+# ---------------------------------------------------------------------------
+# Etapa 2: rayado oscuro detectado por geometría (no por color)
+# ---------------------------------------------------------------------------
+
+
+def _hoja_rayada(*, regla=(82, 106, 134), angulo=0.0, cuadricula=False, sombra=0.0, rayas=True, subrayados=0):
+    """Firma sobre papel rayado. Devuelve la foto y la máscara real de la firma."""
+    W, H = 1100, 620
+    papel = (222, 230, 238)
+    firma = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(firma)
+    d.line([(200, 400), (290, 170), (380, 420), (470, 190), (560, 410), (700, 260), (840, 380)], fill=255, width=9)
+    d.arc((230, 200, 450, 430), 20, 320, fill=255, width=8)
+    d.ellipse((600, 165, 612, 177), fill=255)  # punto suelto, como el de una i
+    for k in range(subrayados):
+        d.line([(190, 470 + k * 26), (860, 462 + k * 26)], fill=255, width=8)
+
+    hoja = Image.new("RGB", (W, H), papel)
+    r = ImageDraw.Draw(hoja)
+    if rayas:
+        for y in range(60, H, 62):
+            r.line([(0, y), (W, y)], fill=regla, width=4)
+        for x in range(110, W, 62) if cuadricula else (110,):
+            r.line([(x, 0), (x, H)], fill=regla, width=4)
+    hoja = hoja.rotate(angulo, resample=Image.Resampling.BICUBIC, fillcolor=papel)
+
+    foto = Image.composite(Image.new("RGB", (W, H), (14, 28, 60)), hoja, firma)
+    foto = foto.filter(ImageFilter.GaussianBlur(1.2))
+    luz = 1.0 - sombra * np.linspace(0.0, 1.0, W)[None, :, None]
+    ruido = np.random.default_rng(1).normal(0, 3, (H, W, 1))
+    arr = np.clip(np.array(foto).astype(float) * luz + ruido, 0, 255).astype(np.uint8)
+    return Image.fromarray(arr), np.array(firma) > 127
+
+
+@pytest.mark.parametrize(
+    "opciones",
+    [
+        {},
+        {"angulo": 5},
+        {"angulo": -9},
+        {"cuadricula": True, "angulo": 2},
+        {"regla": (190, 95, 100)},
+        {"sombra": 0.45, "angulo": 3},
+        {"subrayados": 1, "angulo": 2},
+        {"rayas": False, "subrayados": 2},
+    ],
+    ids=["oscuro", "inclinado", "inclinado_inverso", "cuadricula", "rojo", "sombra", "subrayado", "liso_subrayado"],
+)
+def test_rayado_oscuro_se_borra_y_la_firma_se_conserva(opciones, monkeypatch):
+    """Renglones casi tan oscuros como la tinta salen; trazos y subrayados quedan."""
+    import simat.imagenes as mod
+    from scipy import ndimage as ndi
+
+    foto, firma = _hoja_rayada(**opciones)
+    monkeypatch.setattr(mod, "quitar_fondo_con_ia", lambda imagen: imagen.copy())
+    # Sin recorte final, para comparar en las mismas coordenadas que la foto.
+    monkeypatch.setattr(mod, "recortar_a_contenido", lambda imagen, margen=2: imagen)
+
+    resultado, _ = mod.extraer_firma_digital(foto)
+    visible = np.array(resultado)[:, :, 3] >= 60
+
+    nucleo = ndi.binary_erosion(firma, iterations=2)
+    cerca = ndi.binary_dilation(firma, iterations=5)
+    assert (visible & nucleo).sum() >= 0.98 * nucleo.sum(), "Se perdió parte de la firma"
+    assert (visible & ~cerca).sum() <= 0.005 * firma.sum(), "Quedaron renglones visibles"
+
+
+# ---------------------------------------------------------------------------
+# Fotos con poca luz: firma completa y recorte ajustado
+# ---------------------------------------------------------------------------
+
+
+def _foto_firma_fina(caso: str):
+    """Firma fina de dos palabras. Devuelve la foto y la máscara real de la firma."""
+    W, H = 900, 1200
+    firma = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(firma)
+    # Primera palabra (izquierda) y segunda (derecha), subiendo como al firmar.
+    d.line([(150, 860), (190, 740), (225, 850)], fill=255, width=4)
+    d.line([(160, 815), (260, 785)], fill=255, width=4)
+    d.line([(265, 840), (285, 790), (300, 835), (320, 780)], fill=255, width=4)
+    d.arc((380, 690, 480, 830), 40, 320, fill=255, width=4)
+    d.line([(470, 790), (500, 750), (520, 785), (560, 640), (575, 760), (640, 730)], fill=255, width=4)
+
+    rng = np.random.default_rng(3)
+    papel = np.full((H, W, 3), (196.0, 196.0, 190.0))
+    if caso == "sombra":
+        yy, xx = np.mgrid[0:H, 0:W]
+        luz = 1.0 - 0.65 * np.clip(np.hypot((xx - 300) / 900, (yy - 850) / 1200), 0, 1)
+        papel *= luz[:, :, None]
+    elif caso == "motas":
+        papel[:] = (156, 146, 128)
+        for y, x in zip(rng.integers(5, H - 5, 150), rng.integers(5, W - 5, 150)):
+            papel[y : y + 3, x : x + 3] -= 42
+    elif caso == "tarjeta":
+        # Tarjeta clara sobre un piso casi igual de claro, con un objeto y juntas.
+        fondo = np.full((H, W, 3), (214.0, 216.0, 214.0))
+        fondo[:420, 300:] = (96, 56, 28)
+        fondo[:, 40:46] = (150, 150, 148)
+        fondo[1080:, 200:330] = (120, 118, 110)
+        fondo[560:1000, 90:760] = (182, 182, 196)
+        fondo[558:561, 90:760] = fondo[1000:1003, 90:760] = (120, 120, 126)
+        papel = fondo
+    papel += rng.normal(0, 2.0, (H, W, 1))
+    base = Image.fromarray(np.clip(papel, 0, 255).astype(np.uint8))
+    tinta = Image.new("RGB", (W, H), (52, 44, 120))
+    foto = Image.composite(tinta, base, firma).filter(ImageFilter.GaussianBlur(0.8))
+    return foto, np.array(firma) > 127
+
+
+@pytest.mark.parametrize("caso", ["sombra", "motas", "tarjeta"])
+def test_foto_dificil_conserva_firma_completa_y_recorte_ajustado(caso, monkeypatch):
+    """Ni firma cortada (IA parcial) ni lienzo enorme por motas o restos del fondo."""
+    import simat.imagenes as mod
+    from scipy import ndimage as ndi
+
+    foto, firma = _foto_firma_fina(caso)
+
+    def _ia_parcial(imagen):
+        # Como u2net con poca luz: solo reconoce la segunda palabra.
+        alfa = ndi.binary_dilation(firma, iterations=2)
+        alfa[:, :380] = False
+        salida = imagen.convert("RGBA")
+        salida.putalpha(Image.fromarray((alfa * 255).astype(np.uint8)))
+        return salida
+
+    monkeypatch.setattr(mod, "quitar_fondo_con_ia", _ia_parcial)
+    completo = {}
+    recortar = mod.recortar_a_contenido
+
+    def _recortar(imagen, margen=2):
+        completo["imagen"] = imagen
+        return recortar(imagen, margen)
+
+    monkeypatch.setattr(mod, "recortar_a_contenido", _recortar)
+    resultado, _ = mod.extraer_firma_digital(foto)
+
+    visible = np.array(completo["imagen"])[:, :, 3] >= 60
+    nucleo = ndi.binary_erosion(firma, iterations=1)
+    assert (visible & nucleo).sum() >= 0.97 * nucleo.sum(), "La firma quedó cortada"
+
+    ys, xs = np.nonzero(firma)
+    assert resultado.width <= xs.max() - xs.min() + 25, "El lienzo es más ancho que la firma"
+    assert resultado.height <= ys.max() - ys.min() + 25, "El lienzo es más alto que la firma"

@@ -11,9 +11,10 @@ Pipeline de extracción de firma digital (en este orden estricto):
    remoción de fondo con IA (``u2net``) y se combina con la detección geométrica
    de la hoja para borrar TODO lo que esté fuera del papel (mesa, silla, objetos,
    sin importar su color). Cuando el papel llena el encuadre no se recortan bordes.
-2. **Etapa 2 - Líneas de cuaderno**: detecta renglones azules o grises (rectos o
-   con inclinación de foto de hasta ~12°) relativos al color del papel local y
-   los elimina protegiendo los trazos de firma que los cruzan.
+2. **Etapa 2 - Líneas de cuaderno**: detecta renglones por color (azules o grises)
+   y por geometría (rectas finas, paralelas y más tenues que el lapicero, de
+   cualquier color, incluida la línea de margen) y los elimina protegiendo los
+   trazos de firma que los cruzan.
 3. **Etapa 3 - Borrar el papel**: blancos y tonos similares al papel local con
    baja tolerancia y tinta oscura de lapicero (negro/azul) muy tolerada, con
    unmixing de color en bordes para no dejar halos. Se valida el porcentaje de
@@ -338,6 +339,43 @@ def _extension_principal(mask) -> float:
     return float(tamanos[idx]) / float(area_bbox)
 
 
+def _hoja_alrededor_de_tinta(rgb, semilla):
+    """Superficie continua de papel que rodea los trazos señalados por ``semilla``.
+
+    Con poca luz la IA suele segmentar solo una parte de la firma, no la hoja. Aquí
+    se crece desde esos trazos hasta encontrar un canto (salto brusco de luz o de
+    color); una sombra gradual no detiene el crecimiento. Devuelve ``None`` si no
+    hay una superficie que contenga casi toda la semilla.
+    """
+    alto, ancho = semilla.shape
+    paso = max(1, int(round(max(alto, ancho) / 450.0)))
+    h, w = alto // paso, ancho // paso
+    if min(h, w) < 20:
+        return None
+    mini = rgb[: h * paso, : w * paso].reshape(h, paso, w, paso, 3).mean(axis=(1, 3))
+    lum = mini @ np.array([0.299, 0.587, 0.114])
+    # El cierre borra los trazos finos y deja solo el papel de fondo.
+    canales = [ndi.grey_closing(lum, size=7)]
+    for otro in (0, 1):
+        canales.append(ndi.median_filter(mini[:, :, otro] - mini[:, :, 2], size=9))
+    canto = np.zeros((h, w), dtype=bool)
+    for canal in canales:
+        canto |= ndi.gaussian_gradient_magnitude(canal, 1.2) > 4.0
+
+    etiquetas, n = ndi.label(~canto)
+    if n == 0:
+        return None
+    sem = semilla[: h * paso, : w * paso].reshape(h, paso, w, paso).any(axis=(1, 3))
+    votos = np.bincount(etiquetas[ndi.binary_dilation(sem, iterations=2)], minlength=n + 1)
+    votos[0] = 0
+    region = etiquetas == int(np.argmax(votos))
+    region = ndi.binary_fill_holes(ndi.binary_dilation(region, iterations=1))
+    if (region & sem).sum() < 0.9 * sem.sum() or region.mean() < 0.02:
+        return None
+    grande = np.repeat(np.repeat(region, paso, axis=0), paso, axis=1)
+    return np.pad(grande, ((0, alto - h * paso), (0, ancho - w * paso)), mode="edge")
+
+
 def _etapa1_aislar_hoja(origen_rgba: Image.Image, ia_rgba: Image.Image):
     """Combina la máscara de IA con la máscara geométrica de papel.
 
@@ -398,7 +436,10 @@ def _etapa1_aislar_hoja(origen_rgba: Image.Image, ia_rgba: Image.Image):
     if G.any():
         it_ring = max(3, int(round(min(alto, ancho) * 0.018)))
         ringG = ndi.binary_dilation(G, iterations=it_ring) & (~G) & opaco
-        lumG_in = float(np.median(lum[G]))
+        # Se compara a ambos lados del borde: el canto de la hoja es un salto brusco,
+        # mientras que una sombra gradual sobre el papel apenas cambia ahí.
+        borde_in = G & ndi.binary_dilation(~G, iterations=it_ring)
+        lumG_in = float(np.median(lum[borde_in])) if borde_in.any() else float(np.median(lum[G]))
         lumG_out = float(np.median(lum[ringG])) if ringG.any() else 0.0
 
     info = {
@@ -410,16 +451,35 @@ def _etapa1_aislar_hoja(origen_rgba: Image.Image, ia_rgba: Image.Image):
 
     # Regla 1: IA encontró la hoja aislada (afuera hay fondo de otro color/textura).
     if fA >= 0.05 and extA >= 0.55 and frac_ring_same < 0.70:
-        pad_g = max(5, int(round(min(alto, ancho) * 0.010)))
-        G_dil = ndi.binary_dilation(G, iterations=pad_g) if G.any() else np.ones_like(A)
         A_solida = ndi.binary_fill_holes(A)
         er = max(2, int(round(min(alto, ancho) * 0.0045)))
+        cobertura_g = float((G & A_solida).sum()) / max(float(A_solida.sum()), 1.0)
+        if cobertura_g >= 0.85:
+            # La geometría confirma la hoja: su borde es más preciso que el de la IA,
+            # que suele salirse unos píxeles e incluir una franja de mesa.
+            G_dil = ndi.binary_erosion(G, iterations=er, border_value=1)
+        elif G.any():
+            # Geometría parcial (sombras fuertes): solo orienta, con holgura.
+            pad_g = max(5, int(round(min(alto, ancho) * 0.010)))
+            G_dil = ndi.binary_dilation(G, iterations=pad_g)
+        else:
+            G_dil = np.ones_like(A)
         M_hoja = ndi.binary_erosion(A_solida, iterations=er) & G_dil
         M_hoja = ndi.binary_fill_holes(M_hoja)
         info["etapa1"] = "ia_hoja"
         info["hoja_detectada"] = True
         alpha1 = np.where(M_hoja, alpha_orig, 0.0)
         return (alpha1 * 255.0), M_hoja, info
+
+    # Regla 1b: la IA solo marcó trazos (no la hoja): buscar el papel que los rodea.
+    trazos_ia = (alpha_ia >= 0.5) & opaco
+    if 0.0002 <= float(trazos_ia.mean()) <= 0.06:
+        hoja = _hoja_alrededor_de_tinta(rgb, trazos_ia)
+        if hoja is not None:
+            info["etapa1"] = "hoja_por_continuidad"
+            info["hoja_detectada"] = True
+            alpha1 = np.where(hoja, alpha_orig, 0.0)
+            return (alpha1 * 255.0), hoja, info
 
     # Regla 2: papel geométrico delimitado sobre fondo más oscuro/colorido, y la IA
     # no segmentó la hoja completa (por ejemplo solo segmentó la firma o sombra).
@@ -496,6 +556,15 @@ def _caracteristicas_color(rgb_float, mascara_valida=None) -> dict:
         _media_caja(lum * w1, win, win) / np.maximum(sum_w1, 1e-6),
         l_ref,
     )
+    # Zonas en sombra profunda: casi no hay píxeles cercanos al blanco global, así
+    # que el papel se estima con los tonos más claros del propio vecindario.
+    sombra = (sum_w1 < 0.10 * _media_caja(mascara_valida.astype(np.float64), win, win)) & mascara_valida
+    if sombra.any():
+        paso = 8
+        base = np.where(mascara_valida, lum, 0.0)[::paso, ::paso]
+        claro = ndi.percentile_filter(base, 80, size=max(5, win // paso), mode="nearest")
+        claro = np.repeat(np.repeat(claro, paso, axis=0), paso, axis=1)[: lum.shape[0], : lum.shape[1]]
+        l_loc1 = np.where(sombra, np.minimum(claro, l_ref), l_loc1)
 
     w2 = ((lum >= l_loc1 - 50.0) & mascara_valida).astype(np.float64)
     sum_w2 = _media_caja(w2, win, win)
@@ -589,12 +658,35 @@ def _centros_de_hist(hist, c_min: float, umbral_pico: float) -> list[float]:
     return centros
 
 
+def _recorre_la_hoja(cand, mascara, m: float, c: float) -> bool:
+    """Indica si la recta aparece a lo largo de la hoja y no solo donde se escribió.
+
+    Un renglón impreso cruza el papel de lado a lado; los trazos de una firma
+    inclinada también se alinean, pero únicamente en una parte del ancho.
+    """
+    alto, ancho = cand.shape
+    xs = np.arange(ancho)
+    ys = np.round(m * xs + c).astype(int)
+    dentro = (ys >= 0) & (ys < alto)
+    xs, ys = xs[dentro], ys[dentro]
+    en_hoja = mascara[ys, xs]
+    xs, ys = xs[en_hoja], ys[en_hoja]
+    if xs.size < 24:
+        return False
+    visto = np.zeros(xs.size, dtype=bool)
+    for dy in range(-3, 4):
+        visto |= cand[np.clip(ys + dy, 0, alto - 1), xs]
+    tramos = [float(tramo.mean()) >= 0.35 for tramo in np.array_split(visto, 12)]
+    return sum(tramos) >= 7
+
+
 def _buscar_lineas_paralelas(
     cand,
     yy,
     xx,
     min_picos: int,
     factor_pico: float,
+    mascara,
 ) -> list[tuple[float, float]]:
     """Estima pendiente y posiciones (interceptos) de líneas paralelas largas.
 
@@ -636,9 +728,294 @@ def _buscar_lineas_paralelas(
     bins = np.floor(c - c_min).astype(np.int64)
     hist = np.bincount(bins.ravel(), weights=cand.astype(np.float64).ravel())
     centros = _centros_de_hist(hist, c_min, max(30.0, ancho * factor_pico))
+    centros = [ck for ck in centros if _recorre_la_hoja(cand, mascara, mejor_m, ck)]
     if len(centros) < min_picos:
         return []
     return [(ck, mejor_m) for ck in centros]
+
+
+def _tramos_verticales(cand):
+    """Centro, columna y grosor de cada tramo vertical contiguo de ``cand``."""
+    pad = np.zeros((cand.shape[0] + 2, cand.shape[1]), dtype=np.int8)
+    pad[1:-1] = cand
+    cambio = np.diff(pad, axis=0).T  # por columnas, para emparejar inicio y fin
+    xs, ini = np.nonzero(cambio == 1)
+    _, fin = np.nonzero(cambio == -1)
+    return (ini + fin - 1) / 2.0, xs, fin - ini
+
+
+def _mejor_recta(px, py, pendientes) -> tuple[float, float, int]:
+    """Recta ``y = m*x + c`` que reúne más tramos (transformada de Hough)."""
+    mejor = (0.0, 0.0, -1)
+    for m in pendientes:
+        c = py - m * px
+        c0 = float(c.min())
+        hist = np.bincount(np.round(c - c0).astype(np.int64), minlength=3)
+        suma = np.convolve(hist, np.ones(3), mode="same")
+        k = int(np.argmax(suma))
+        if suma[k] > mejor[2]:
+            mejor = (float(m), k + c0, int(suma[k]))
+    return mejor
+
+
+def _rectas_finas(delta, mascara, ref_tinta: float, lado: int) -> list[dict]:
+    """Busca rectas casi horizontales, finas y largas sin importar su color.
+
+    Cada recta se ajusta con una parábola suave para seguir la perspectiva o una
+    leve curvatura del papel. Solo se aceptan las que son más tenues que el trazo
+    del lapicero; así un subrayado hecho a mano no se toma por renglón.
+    """
+    columnas = np.nonzero(mascara.any(axis=0))[0]
+    if columnas.size < 40:
+        return []
+    extension = int(columnas[-1] - columnas[0] + 1)
+    grosor_max = max(6, int(round(lado / 100.0)))
+    minimo = max(40.0, extension * 0.22)
+
+    cand = (delta >= max(14.0, ref_tinta * 0.16)) & mascara
+    py, px, grosor = _tramos_verticales(cand)
+    fino = grosor <= grosor_max
+    py, px, grosor = py[fino], px[fino].astype(np.float64), grosor[fino]
+
+    rectas: list[dict] = []
+    fallos = 0
+    pendientes = np.linspace(-0.35, 0.35, 141)
+    while px.size >= minimo and len(rectas) < 60 and fallos < 6:
+        m, c, votos = _mejor_recta(px, py, pendientes)
+        if votos < minimo * 0.35:
+            break
+        x0 = float(px.mean())
+        coef = np.array([0.0, m, c + m * x0])
+        for tolerancia in (5.0, 3.5, 2.5):
+            dentro = np.abs(py - np.polyval(coef, px - x0)) <= tolerancia
+            if int(dentro.sum()) < 20:
+                break
+            nuevo = np.polyfit(px[dentro] - x0, py[dentro], 2)
+            # Una curva pronunciada es un trazo a mano, no un renglón.
+            if abs(nuevo[0]) * (extension / 2.0) ** 2 > max(6.0, extension * 0.02):
+                nuevo = np.append(0.0, np.polyfit(px[dentro] - x0, py[dentro], 1))
+            coef = nuevo
+        dentro = np.abs(py - np.polyval(coef, px - x0)) <= 2.5
+        n = int(np.unique(px[dentro]).size)
+        aceptada = False
+        if n >= minimo:
+            xi, xf = np.percentile(px[dentro], (0.5, 99.5))
+            fila = np.clip(np.round(py[dentro]).astype(int), 0, delta.shape[0] - 1)
+            contraste = float(np.median(delta[fila, px[dentro].astype(int)]))
+            densidad = n / max(xf - xi + 1.0, 1.0)
+            # Debe recorrer la hoja, no solo la zona escrita.
+            eje = np.arange(delta.shape[1])
+            ruta = np.round(np.polyval(coef, eje - x0)).astype(int)
+            en_hoja = (ruta >= 0) & (ruta < delta.shape[0])
+            recorrido = int(mascara[ruta[en_hoja], eje[en_hoja]].sum())
+            if (
+                densidad >= 0.45
+                and n >= recorrido * 0.45
+                and contraste <= ref_tinta * 0.80
+            ):
+                aceptada = True
+                rectas.append(
+                    {
+                        "coef": coef,
+                        "x0": x0,
+                        "xi": int(xi),
+                        "xf": int(xf),
+                        "n": n,
+                        "m": float(np.polyval(np.polyder(coef), (xi + xf) / 2.0 - x0)),
+                        "contraste": contraste,
+                        "grosor": float(np.median(grosor[dentro])),
+                    }
+                )
+                if len(rectas) == 1:
+                    # Las demás deben ser (casi) paralelas a la primera.
+                    pendientes = np.linspace(m - 0.06, m + 0.06, 25)
+        if not aceptada:
+            fallos += 1
+            dentro |= np.abs(py - (m * px + c)) <= 2.0
+        px, py, grosor = px[~dentro], py[~dentro], grosor[~dentro]
+    return rectas
+
+
+def _borrar_recta(delta, recta: dict, salida) -> None:
+    """Marca en ``salida`` la recta, salvo las columnas donde la cruza el lapicero.
+
+    El contraste del renglón se estima por tramos, porque cambia con la luz de la
+    foto. Hay tinta si el punto es bastante más oscuro que el renglón en ese tramo o
+    si la mancha que pasa por él es más gruesa. Cuando una letra solo se apoya en el
+    renglón se borra la parte de renglón y se conserva la letra.
+    """
+    alto, ancho = delta.shape
+    grosor, contraste = recta["grosor"], recta["contraste"]
+    xs = np.arange(max(0, recta["xi"] - 6), min(ancho, recta["xf"] + 7))
+    yc = np.round(np.polyval(recta["coef"], xs - recta["x0"])).astype(int)
+    radio = int(np.ceil(grosor)) + 5
+    offs = np.arange(-radio, radio + 1)
+    filas = yc[None, :] + offs[:, None]
+    valido = (filas >= 0) & (filas < alto)
+    perfil = np.where(valido, delta[np.clip(filas, 0, alto - 1), xs[None, :]], 0.0)
+
+    centro = perfil[radio - 1 : radio + 2].max(axis=0)
+    ventana = max(31, int(xs.size * 0.15)) | 1
+    # Los huecos (papel, margen ya borrado) no informan sobre la luz del renglón.
+    muestra = np.where(centro >= contraste * 0.45, centro, contraste)
+    local = ndi.percentile_filter(muestra, 35, size=ventana, mode="reflect")
+    local = np.clip(local, contraste * 0.6, contraste * 1.2)
+
+    oscuro = perfil >= local * 0.45
+    oscuro[radio] |= centro >= local * 0.45
+    arriba = np.cumprod(oscuro[: radio + 1][::-1], axis=0).sum(axis=0) - 1
+    abajo = np.cumprod(oscuro[radio:], axis=0).sum(axis=0) - 1
+    medio = grosor / 2.0
+    mas_oscuro = perfil[radio - 2 : radio + 3].max(axis=0) > local * 1.30 + 5.0
+    grueso = arriba + abajo + 1 > grosor + 3.0
+    apoyo_arriba = grueso & (~mas_oscuro) & (abajo <= medio + 1.5)
+    apoyo_abajo = grueso & (~mas_oscuro) & (arriba <= medio + 1.5)
+
+    tinta = mas_oscuro | (grueso & ~apoyo_arriba & ~apoyo_abajo)
+    tinta = ndi.binary_opening(tinta, structure=np.ones(3, dtype=bool))
+    tinta = ndi.binary_dilation(tinta, iterations=1)
+
+    # Del lado en que se apoya la letra el borrado es más corto para no morderla.
+    lim_sup = np.where(apoyo_arriba, medio, medio + 2.5)
+    lim_inf = np.where(apoyo_abajo, medio, medio + 2.5)
+    dist = offs[:, None]
+    quitar = valido & (dist >= -lim_sup) & (dist <= lim_inf) & (~tinta)[None, :]
+    salida[filas[quitar], np.broadcast_to(xs, filas.shape)[quitar]] = True
+
+
+def _detectar_rayado_geometrico(f, mascara_valida):
+    """Renglones y margen de cualquier color, por geometría y contraste relativo.
+
+    Complementa la detección por color: cubre rayados oscuros (casi negros en fotos
+    con poca luz). Exige al menos dos rectas paralelas; una línea perpendicular
+    única (margen) solo se acepta si ya hay renglones y recorre casi toda la hoja.
+    """
+    delta = f["delta_papel"]
+    salida = np.zeros(delta.shape, dtype=bool)
+    fuertes = delta[(delta >= 30.0) & mascara_valida]
+    if fuertes.size < 60:
+        return salida
+    ref_tinta = float(np.percentile(fuertes, 90))
+    lado = max(delta.shape)
+
+    horizontales = _rectas_finas(delta, mascara_valida, ref_tinta, lado)
+    verticales = _rectas_finas(delta.T, mascara_valida.T, ref_tinta, lado)
+
+    def es_margen(recta: dict, mascara) -> bool:
+        x_medio = (recta["xi"] + recta["xf"]) / 2.0
+        fila = int(np.clip(round(np.polyval(recta["coef"], x_medio - recta["x0"])), 0, mascara.shape[0] - 1))
+        return recta["n"] >= 0.65 * max(int(mascara[fila].sum()), 1)
+
+    hay_h, hay_v = len(horizontales) >= 2, len(verticales) >= 2
+    if hay_h and not (hay_v and len(verticales) > len(horizontales)):
+        verticales = [r for r in verticales if es_margen(r, mascara_valida.T)]
+    elif hay_v:
+        horizontales = [r for r in horizontales if es_margen(r, mascara_valida)]
+    else:
+        return salida
+
+    # Primero el margen; sin él, su cruce con cada renglón ya no parece un trazo.
+    for recta in verticales:
+        _borrar_recta(delta.T, recta, salida.T)
+    sin_margen = np.where(salida, 0.0, delta)
+    for recta in horizontales:
+        _borrar_recta(sin_margen, recta, salida)
+    return salida & mascara_valida
+
+
+def _quitar_restos_de_borde(alfa, delta, mascara_hoja):
+    """Quita motas junto al borde de la hoja (sombra del papel rasgado, otro texto).
+
+    Solo descarta manchas pequeñas, pegadas al borde y lejos del cuerpo de la firma;
+    las tildes y los puntos cercanos a la firma se conservan.
+    """
+    if mascara_hoja.all():
+        return alfa
+    etiquetas, n = ndi.label(alfa >= 0.12, structure=np.ones((3, 3), dtype=bool))
+    if n < 2:
+        return alfa
+    ids = np.arange(1, n + 1)
+    areas = np.bincount(etiquetas.ravel(), minlength=n + 1)[1:]
+    contraste = ndi.maximum(delta, etiquetas, ids)
+    distancia = ndi.distance_transform_edt(np.pad(mascara_hoja, 1))[1:-1, 1:-1]
+    al_borde = ndi.minimum(distancia, etiquetas, ids)
+
+    lado_hoja = float(np.sqrt(mascara_hoja.sum()))
+    grande = areas >= max(20.0, areas.max() * 0.10)
+    cuerpo = np.isin(etiquetas, ids[grande])
+    lejania = ndi.minimum(ndi.distance_transform_edt(~cuerpo), etiquetas, ids)
+    tenue = contraste < 0.70 * float(contraste[grande].max())
+    cerca_borde = al_borde <= lado_hoja * 0.05
+    quitar = (~grande) & cerca_borde & (
+        (lejania > lado_hoja * 0.06) | (tenue & (lejania > lado_hoja * 0.015))
+    )
+    if quitar.any():
+        alfa = alfa.copy()
+        alfa[np.isin(etiquetas, ids[quitar])] = 0.0
+    return alfa
+
+
+def _conservar_grupo_firma(alfa, delta, trazos_ia=None):
+    """Conserva solo los trazos que forman la firma y descarta motas y restos.
+
+    Parte de los trazos más seguros (los que señaló la IA o, si no hay, los más
+    grandes y contrastados) y suma las manchas vecinas de tinta parecida. Las motas
+    del papel, los bordes de la hoja y los objetos lejanos quedan fuera; así el
+    recorte final se ajusta a la firma.
+    """
+    etiquetas, n = ndi.label(alfa >= 0.12, structure=np.ones((3, 3), dtype=bool))
+    if n < 2:
+        return alfa
+    ids = np.arange(1, n + 1)
+    areas = np.bincount(etiquetas.ravel(), minlength=n + 1)[1:].astype(float)
+    contraste = np.asarray(ndi.maximum(delta, etiquetas, ids))
+    radio = np.asarray(ndi.maximum(ndi.distance_transform_edt(etiquetas > 0), etiquetas, ids))
+    cajas = ndi.find_objects(etiquetas)
+    largo = np.array([max(c[0].stop - c[0].start, c[1].stop - c[1].start) for c in cajas], dtype=float)
+
+    segura = np.zeros(n, dtype=bool)
+    if trazos_ia is not None and trazos_ia.any():
+        dentro = np.asarray(ndi.mean(trazos_ia.astype(np.float32), etiquetas, ids))
+        segura = (dentro >= 0.3) & (areas >= 30)
+    if not segura.any():
+        referencia = float(np.average(contraste, weights=areas))
+        segura = (areas >= areas.max() * 0.10) & (contraste >= referencia * 0.6)
+    if not segura.any():
+        return alfa
+
+    ref_contraste = float(np.average(contraste[segura], weights=areas[segura]))
+    ref_radio = float(np.average(radio[segura], weights=areas[segura]))
+    alcance = max(0.8 * float(np.average(largo[segura], weights=areas[segura])), 12.0 * ref_radio)
+    contacto = 4.0 * ref_radio + 2.0
+
+    # Una mota es corta; un trazo largo puede ser más tenue (menos presión al firmar).
+    trazo_largo = largo >= np.maximum(alcance * 0.3, 10.0 * radio)
+    parecida = (
+        (contraste >= ref_contraste * np.where(trazo_largo, 0.40, 0.55))
+        & (areas >= max(4.0, ref_radio**2))
+        & (radio <= ref_radio * 3.0 + 1.0)
+    )
+    # Un trazo que se desvanece puede partirse en trocitos tenues pegados a la firma.
+    tenue = (contraste >= ref_contraste * 0.25) & (radio <= ref_radio * 2.0 + 1.0)
+    grupo = segura.copy()
+    # Solo importan las candidatas: se trabaja en la caja que las contiene.
+    utiles = [cajas[i] for i in np.nonzero(segura | parecida | tenue)[0]]
+    zona = (
+        slice(min(u[0].start for u in utiles), max(u[0].stop for u in utiles)),
+        slice(min(u[1].start for u in utiles), max(u[1].stop for u in utiles)),
+    )
+    parte = etiquetas[zona]
+    ys, xs = np.nonzero(parte)
+    de = parte[ys, xs] - 1
+    while True:
+        distancia = ndi.distance_transform_edt(~np.append(False, grupo)[parte])
+        cerca = np.full(n, np.inf)
+        np.minimum.at(cerca, de, distancia[ys, xs])
+        nuevas = ~grupo & ((parecida & (cerca <= alcance)) | (tenue & (cerca <= contacto)))
+        if not nuevas.any():
+            break
+        grupo |= nuevas
+    return np.where(np.append(False, grupo)[etiquetas], alfa, 0.0).astype(alfa.dtype)
 
 
 def _detectar_lineas_cuaderno(f, tinta_fuerte, mascara_valida=None):
@@ -647,6 +1024,7 @@ def _detectar_lineas_cuaderno(f, tinta_fuerte, mascara_valida=None):
     - Candidatos relativos al color del papel local (funciona en papel blanco,
       crema, rosa o celeste sin marcar el papel como regla).
     - Protege tinta oscura/azul intensa y cruces con trazos arriba y abajo.
+    - Los rayados oscuros se detectan aparte, por geometría y contraste.
     - Reglas grises solo con al menos 3 paralelas (una raya única de firma en
       papel blanco no se borra como si fuera cuaderno).
     """
@@ -655,6 +1033,8 @@ def _detectar_lineas_cuaderno(f, tinta_fuerte, mascara_valida=None):
     alto, ancho = lum.shape
     if mascara_valida is None:
         mascara_valida = np.ones((alto, ancho), dtype=bool)
+
+    rayado = _detectar_rayado_geometrico(f, mascara_valida)
 
     excluir = (~tinta_fuerte) & mascara_valida
     cp = f["c_papel_local"]
@@ -675,14 +1055,14 @@ def _detectar_lineas_cuaderno(f, tinta_fuerte, mascara_valida=None):
     ) & excluir
 
     yy, xx = np.mgrid[0:alto, 0:ancho].astype(np.float32)
-    lineas_azul = _buscar_lineas_paralelas(regla_azul, yy, xx, 2, 0.16)
+    lineas_azul = _buscar_lineas_paralelas(regla_azul, yy, xx, 2, 0.16, mascara_valida)
     if not lineas_azul:
-        lineas_azul = _buscar_lineas_paralelas(regla_azul, yy, xx, 1, 0.35)
-    lineas_gris = _buscar_lineas_paralelas(regla_gris, yy, xx, 3, 0.14)
+        lineas_azul = _buscar_lineas_paralelas(regla_azul, yy, xx, 1, 0.35, mascara_valida)
+    lineas_gris = _buscar_lineas_paralelas(regla_gris, yy, xx, 3, 0.14, mascara_valida)
 
     todas = lineas_azul + lineas_gris
     if not todas:
-        return np.zeros((alto, ancho), dtype=bool)
+        return rayado
 
     pendiente = float(np.median([m for _, m in todas]))
     min_dist = np.full((alto, ancho), 1e9, dtype=np.float32)
@@ -713,7 +1093,8 @@ def _detectar_lineas_cuaderno(f, tinta_fuerte, mascara_valida=None):
     color_regla_amplio = ((b - r >= 5) & (b - g >= 2) & (lum >= 96)) | (
         (sat <= 30) & (lum >= 108)
     )
-    return (banda_nucleo | (banda_halo & color_regla_amplio)) & (~protegido) & mascara_valida
+    por_color = (banda_nucleo | (banda_halo & color_regla_amplio)) & (~protegido)
+    return (por_color & mascara_valida) | rayado
 
 
 # ---------------------------------------------------------------------------
@@ -729,6 +1110,7 @@ def _extraer_firma_determinista(
     m=None,
     lineas=None,
     alpha1=None,
+    trazos_ia=None,
 ) -> Image.Image:
     """Extrae la firma sobre fondo transparente usando reglas deterministas.
 
@@ -780,6 +1162,8 @@ def _extraer_firma_determinista(
     alfa[dens < 0.05] = 0.0
     alfa[alfa < 0.12] = 0.0
     alfa[~dentro] = 0.0
+    alfa = _quitar_restos_de_borde(alfa, delta, dentro)
+    alfa = _conservar_grupo_firma(alfa, delta, trazos_ia)
 
     # Unmixing de color con el papel local (sin halos blancos/grises).
     rgb_salida = rgb.copy()
@@ -805,6 +1189,7 @@ def _evaluar_candidato(
     imagen_original: Image.Image,
     candidato: Image.Image,
     mascara_hoja=None,
+    lineas=None,
 ) -> tuple[bool, dict]:
     """Valida transparencia (sobre el resultado recortado) y tinta conservada."""
     canal_a = candidato.getchannel("A")
@@ -834,6 +1219,9 @@ def _evaluar_candidato(
     # objetos oscuros, etc. que precisamente se quieren eliminar).
     if mascara_hoja is not None:
         nucleo = nucleo & mascara_hoja
+    # Un renglón oscuro eliminado a propósito no cuenta como tinta perdida.
+    if lineas is not None:
+        nucleo = nucleo & (~lineas)
     if bbox is not None:
         nucleo = nucleo[arr_y:abj, izq:der]
 
@@ -919,6 +1307,11 @@ def extraer_firma_digital(
 
     alpha1, M_hoja, info1 = _etapa1_aislar_hoja(origen, ia)
 
+    # Cuando la IA marcó solo tinta (no la hoja), sus trazos guían qué es la firma.
+    trazos_ia = np.array(ia.getchannel("A")) >= 128
+    if not 0.0002 <= float(trazos_ia.mean()) <= 0.06:
+        trazos_ia = None
+
     rgb = np.array(origen.convert("RGB"), dtype=np.float32)
     f = _caracteristicas_color(rgb, M_hoja)
     m = _mascaras_tinta(f)
@@ -928,9 +1321,9 @@ def extraer_firma_digital(
 
     # ---------------- ETAPA 3: borrar el papel ---------------------------------
     det1 = _extraer_firma_determinista(
-        origen, umbral_delta=20.0, f=f, m=m, lineas=lineas, alpha1=alpha1
+        origen, umbral_delta=20.0, f=f, m=m, lineas=lineas, alpha1=alpha1, trazos_ia=trazos_ia
     )
-    ok1, ev1 = _evaluar_candidato(origen, det1, M_hoja)
+    ok1, ev1 = _evaluar_candidato(origen, det1, M_hoja, lineas)
 
     meta_base: dict[str, object] = {
         "formato_origen": formato_origen,
@@ -959,9 +1352,9 @@ def extraer_firma_digital(
         return resultado, meta_base
 
     det2 = _extraer_firma_determinista(
-        origen, umbral_delta=11.0, f=f, m=m, lineas=lineas, alpha1=alpha1
+        origen, umbral_delta=11.0, f=f, m=m, lineas=lineas, alpha1=alpha1, trazos_ia=trazos_ia
     )
-    ok2, ev2 = _evaluar_candidato(origen, det2, M_hoja)
+    ok2, ev2 = _evaluar_candidato(origen, det2, M_hoja, lineas)
     if ok2:
         resultado = recortar_a_contenido(det2)
         meta_base.update(
@@ -1016,11 +1409,13 @@ def extraer_firma_digital(
         rgb_out[tomar_ia] = rgb_ia_full[tomar_ia]
         alpha_out = np.where(tomar_ia, a_ia, alpha_out)
 
+    alpha_out = 255.0 * _conservar_grupo_firma(alpha_out / 255.0, f["delta_papel"], trazos_ia)
+
     combinado = Image.fromarray(
         np.dstack((rgb_out, np.clip(alpha_out, 0, 255).astype(np.uint8))), mode="RGBA"
     )
     resultado = recortar_a_contenido(combinado)
-    _, ev_final = _evaluar_candidato(origen, combinado, M_hoja)
+    _, ev_final = _evaluar_candidato(origen, combinado, M_hoja, lineas)
     meta_base.update(
         {
             "tamano_resultado": resultado.size,
