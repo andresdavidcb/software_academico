@@ -144,6 +144,7 @@ class EduSyncApp(tk.Tk):
             dialogos=self.dialogos,
             on_estado_cambiado=self._on_config_estado_cambiado,
             establecer_estado=self.status_var.set,
+            programar_ui=lambda cb: self.after(0, cb),
         )
 
         for controlador in (
@@ -198,7 +199,6 @@ class EduSyncApp(tk.Tk):
 
         # Referencias de compatibilidad con atributos históricos de la ventana.
         self.menu_buttons = self.menu_vista.menu_buttons
-        self.menu_hint_var = self.menu_vista.menu_hint_var
         self.header_title = self.menu_vista.header_title
         self.header_subtitle = self.menu_vista.header_subtitle
         self.content_title = self.menu_vista.content_title
@@ -211,7 +211,6 @@ class EduSyncApp(tk.Tk):
         if key == TextosMenuPrincipal.KEY_CONFIG and controlador.vista is not None:
             self.btn_guardar_config = controlador.vista.btn_guardar
             self._config_mostrar_pestana = controlador.vista.mostrar_pestana
-            self._config_aviso_label = controlador.vista._config_aviso_label
 
     def _on_config_estado_cambiado(
         self, completa: bool, pendientes: list[tuple[str, str]]
@@ -310,6 +309,8 @@ class EduSyncApp(tk.Tk):
     # ------------------------- Estado de botones ------------------------- #
 
     def _acciones_en_ejecucion(self) -> bool:
+        if self.controlador_config.procesando_firma:
+            return True
         return any(str(btn.cget("state")) == tk.DISABLED for btn in self.action_buttons)
 
     def _set_actions_state(self, enabled: bool) -> None:

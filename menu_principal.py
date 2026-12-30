@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 from componentes import dibujar_logo
 from menu_base import ControladorMenuBase, MenuItem
-from textos import APP_NAME, MS_MENSAJE_TEMPORAL, TextosMenuPrincipal
+from textos import APP_NAME, TextosConfiguracion, TextosMenuPrincipal
 
 
 class MenuPrincipalVista:
@@ -97,19 +97,6 @@ class MenuPrincipalVista:
             )
             btn.pack(fill="x", padx=12, pady=4)
             self.menu_buttons[item.key] = btn
-
-        self.menu_hint_var = tk.StringVar(value="")
-        self.menu_hint_label = tk.Label(
-            sidebar,
-            textvariable=self.menu_hint_var,
-            bg=colores["sidebar"],
-            fg="#FCD34D",
-            font=("Segoe UI", 8),
-            justify="left",
-            anchor="w",
-            wraplength=235,
-        )
-        self.menu_hint_label.pack(fill="x", padx=20, pady=(8, 4))
 
         side_footer = tk.Frame(sidebar, bg=colores["sidebar"], padx=18, pady=18)
         side_footer.pack(side="bottom", fill="x")
@@ -263,9 +250,6 @@ class MenuPrincipalVista:
                 activeforeground=("#8DA2B8" if bloqueado else colores["white"]),
                 cursor="arrow" if bloqueado else "hand2",
             )
-        self.menu_hint_var.set(
-            "" if completa else TextosMenuPrincipal.HINT_BLOQUEADO
-        )
 
     def mostrar_encabezado(self, header: tuple[str, str, str, str]) -> None:
         self.header_title.config(text=header[0])
@@ -344,6 +328,11 @@ class MenuPrincipalControlador:
         return bool(cfg is not None and cfg.esta_renderizada())
 
     def select_menu(self, key: str) -> None:
+        # Cambiar de sección destruiría el formulario y se perdería la imagen.
+        cfg = self.menus.get(TextosMenuPrincipal.KEY_CONFIG)
+        if cfg is not None and cfg.procesando_firma:  # type: ignore[attr-defined]
+            self._establecer_estado(TextosConfiguracion.FIRMA_PROCESANDO_STATUS)
+            return
         pendientes = self.modelo_config.pendientes_seguros()
         completa = not pendientes
         if key != TextosMenuPrincipal.KEY_CONFIG and not completa:
@@ -368,19 +357,10 @@ class MenuPrincipalControlador:
             pendientes = self.modelo_config.pendientes_seguros()
         else:
             self.pintar_lateral(completa=completa)
-            if cfg is not None:
-                cfg.actualizar_aviso(pendientes)  # type: ignore[attr-defined]
 
-        if pendientes:
-            if cfg is not None:
-                cfg.mostrar_primer_pendiente(pendientes)  # type: ignore[attr-defined]
-            self._establecer_estado(TextosMenuPrincipal.AVISO_BLOQUEADO_STATUS)
-            if cfg is not None:
-                cfg.mostrar_mensaje(  # type: ignore[attr-defined]
-                    TextosMenuPrincipal.AVISO_BLOQUEADO_MENSAJE,
-                    "warning",
-                    ms=MS_MENSAJE_TEMPORAL,
-                )
+        if pendientes and cfg is not None:
+            cfg.mostrar_primer_pendiente(pendientes)  # type: ignore[attr-defined]
+            cfg.mostrar_aviso_bloqueo()  # type: ignore[attr-defined]
 
     def renderizar_contenido(self, key: str) -> None:
         # Protección adicional: ningún refresco interno abre menús bloqueados.

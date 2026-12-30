@@ -30,7 +30,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Union
+from typing import Callable, Union
 
 import numpy as np
 from PIL import Image
@@ -55,6 +55,13 @@ TRANSPARENCIA_MAX_FIRMA = 99.6
 # Lado máximo de trabajo para que fotos de celular (4000x3000) se procesen en
 # pocos segundos sin congelar la interfaz. 1800 px sobra para la nitidez de firma.
 MAX_LADO_PROCESO = 1800
+
+# Tramo de la barra de progreso (desde, hasta) de cada fase de la extracción.
+# Proporcionales a lo que tarda cada una; el tramo inicial (0-20) es la carga.
+PROGRESO_IA = (20.0, 45.0)
+PROGRESO_HOJA = (45.0, 78.0)
+PROGRESO_RENGLONES = (78.0, 85.0)
+PROGRESO_PAPEL = (85.0, 99.0)
 
 # Modelo fijo de IA (integrado offline en la app).
 MODELO_REMBG = "u2net"
@@ -1260,6 +1267,7 @@ def extraer_firma_digital(
     imagen: Image.Image,
     *,
     umbral_porcentaje: float = UMBRAL_TRANSPARENCIA_FONDO,
+    al_avanzar: Callable[[float, float], None] | None = None,
 ) -> tuple[Image.Image, dict[str, object]]:
     """Extrae la firma de una imagen y devuelve ``(png_rgba, metadata)``.
 
@@ -1271,7 +1279,12 @@ def extraer_firma_digital(
     4. Etapa 3: borrar el papel con baja tolerancia a blancos y alta tolerancia a
        tinta oscura; validar transparencia y tinta preservada (con reintentos y
        respaldo protegido); recortar al contenido.
+
+    ``al_avanzar(desde, hasta)`` se llama al empezar cada fase con el tramo de
+    porcentaje que le corresponde, para mostrar el progreso en la interfaz.
     """
+    avisar = al_avanzar if al_avanzar is not None else (lambda desde, hasta: None)
+    avisar(*PROGRESO_IA)
     origen_full = imagen.convert("RGBA")
     formato_origen = (imagen.format or "").upper()
     tam_orig = origen_full.size
@@ -1305,6 +1318,7 @@ def extraer_firma_digital(
     except Exception:
         ia = origen.copy()
 
+    avisar(*PROGRESO_HOJA)
     alpha1, M_hoja, info1 = _etapa1_aislar_hoja(origen, ia)
 
     # Cuando la IA marcó solo tinta (no la hoja), sus trazos guían qué es la firma.
@@ -1317,9 +1331,11 @@ def extraer_firma_digital(
     m = _mascaras_tinta(f)
 
     # ---------------- ETAPA 2: líneas de cuaderno ------------------------------
+    avisar(*PROGRESO_RENGLONES)
     lineas = _detectar_lineas_cuaderno(f, m["tinta_fuerte"], M_hoja)
 
     # ---------------- ETAPA 3: borrar el papel ---------------------------------
+    avisar(*PROGRESO_PAPEL)
     det1 = _extraer_firma_determinista(
         origen, umbral_delta=20.0, f=f, m=m, lineas=lineas, alpha1=alpha1, trazos_ia=trazos_ia
     )
@@ -1625,6 +1641,7 @@ def procesar_imagen_seleccionada(
     destino: RutaLike,
     *,
     umbral_porcentaje: float = UMBRAL_TRANSPARENCIA_FONDO,
+    al_avanzar: Callable[[float, float], None] | None = None,
 ) -> tuple[Path, dict[str, object]]:
     """Procesa una imagen al seleccionarla en la UI para extraer la firma digital.
 
@@ -1640,7 +1657,9 @@ def procesar_imagen_seleccionada(
     imagen = cargar_imagen(origen)
     formato = (imagen.format or origen.suffix.replace(".", "")).upper()
 
-    resultado, info = extraer_firma_digital(imagen, umbral_porcentaje=umbral_porcentaje)
+    resultado, info = extraer_firma_digital(
+        imagen, umbral_porcentaje=umbral_porcentaje, al_avanzar=al_avanzar
+    )
     info["formato_origen"] = formato
     if resultado.mode != "RGBA":
         resultado = resultado.convert("RGBA")

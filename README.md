@@ -127,6 +127,18 @@ python matriculas_masivas.py
 `login_simat.py` se conserva solo por compatibilidad y ejecuta el mismo
 reporte de reprobados.
 
+## Reiniciar la aplicación para probar
+
+Con EduSync cerrado, este script la deja como si se abriera por primera vez:
+
+```bash
+python scripts/reiniciar_app.py
+python scripts/reiniciar_app.py --restaurar
+```
+
+El primero guarda los datos actuales en `modelo/.respaldos/` y el segundo los
+recupera. Con `--exe` se aplica a `dist/EduSync` en lugar del proyecto.
+
 ## Pruebas
 
 ```powershell

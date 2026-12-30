@@ -443,6 +443,7 @@ def _armar_menu_principal(pendientes=None):
         dialogos=Mock(),
         on_estado_cambiado=Mock(),
         establecer_estado=mc._establecer_estado,
+        programar_ui=lambda cb: cb(),
     )
     cfg_vista = Mock()
     cfg_vista.esta_viva.return_value = True
@@ -479,16 +480,15 @@ def test_select_menu_bloquea_si_configuracion_incompleta() -> None:
     vista_real = object.__new__(MenuPrincipalVista)
     vista_real.colores = dict(interfaz.COLORES)
     vista_real.menu_buttons = {k: Mock() for k in ("fin", "inicio", "docentes", "config")}
-    vista_real.menu_hint_var = _VarFake("")
     etiquetas = {m.key: m.label for m in mc.items}
     vista_real.pintar_lateral(etiquetas, mc.selected_menu.get(), False)
 
     assert "bloqueado" in vista_real.menu_buttons["inicio"].config.call_args.kwargs["text"].lower()
     assert vista_real.menu_buttons["config"].config.call_args.kwargs["text"] == "Configuración"
-    assert "bloqueados" in vista_real.menu_hint_var.get().lower()
 
     cfg_vista.mostrar_pestana.assert_called_with("SIMAT")
     cfg_vista.mostrar_mensaje.assert_called()
+    assert cfg_vista.mostrar_mensaje.call_args.args[0] == TextosMenuPrincipal.AVISO_BLOQUEADO
     assert cfg_vista.mostrar_mensaje.call_args.kwargs["ms"] == 5000
 
 
@@ -554,6 +554,7 @@ def test_show_app_abre_config_si_incompleta_y_fin_si_completa() -> None:
 def _controlador_config(pendientes=None):
     modelo = Mock(spec=ModeloConfiguracion)
     modelo.pendientes_seguros.return_value = list(pendientes or [])
+    modelo.pendientes_formulario.return_value = []
     modelo.guardar.return_value = "C:/modelo/firma_digital.png"
     on_estado = Mock()
     estado = Mock()
@@ -564,16 +565,17 @@ def _controlador_config(pendientes=None):
         dialogos=dialogos,
         on_estado_cambiado=on_estado,
         establecer_estado=estado,
+        programar_ui=lambda cb: cb(),
     )
     vista = Mock()
     vista.esta_viva.return_value = True
     vista.leer_datos.return_value = DatosConfiguracion(nombre_institucion="IE Prueba")
-    vista.pendientes_multilinea.side_effect = lambda p: "; ".join(f"{s}: {c}" for s, c in p)
+    vista.pestana_activa.return_value = TextosConfiguracion.TAB_INSTITUCION
     ctrl.vista = vista
     return ctrl, modelo, vista, on_estado, estado, dialogos
 
 
-def test_config_guardar_incompleto_avisa_y_enfoca_pestana_pendiente() -> None:
+def test_config_guardar_una_pestana_continua_con_la_siguiente() -> None:
     pend = [("SGES", "Página web"), ("SGES", "Usuario")]
     ctrl, modelo, vista, on_estado, estado, dialogos = _controlador_config(pend)
 
@@ -581,8 +583,10 @@ def test_config_guardar_incompleto_avisa_y_enfoca_pestana_pendiente() -> None:
 
     modelo.guardar.assert_called_once_with(vista.leer_datos.return_value)
     on_estado.assert_called_once_with(False, pend)
-    dialogos.advertencia.assert_called_once()
+    # Guardar por pestañas es el recorrido normal: sin ventanas de advertencia.
+    dialogos.advertencia.assert_not_called()
     dialogos.info.assert_not_called()
+    assert "SGES" in vista.mostrar_mensaje.call_args.args[0]
     vista.mostrar_pestana.assert_called_once_with("SGES")
     assert vista.mostrar_mensaje.call_args.kwargs["ms"] == 5000
     estado.assert_called_once_with(TextosConfiguracion.PARCIAL_STATUS)
@@ -620,14 +624,30 @@ def test_config_guardar_error_muestra_mensaje_y_registra() -> None:
 def test_config_seleccionar_firma_procesa_y_actualiza_vista() -> None:
     ctrl, modelo, vista, _, _, dialogos = _controlador_config([])
     dialogos.elegir_imagen.return_value = "D:/firmas/firma.jpg"
-    modelo.procesar_firma_seleccionada.return_value = ResultadoFirma(
-        ruta="D:/modelo/.tmp/firma_digital_seleccionada.png",
-        accion="fondo_removido",
-    )
 
     ctrl.seleccionar_firma()
 
-    modelo.procesar_firma_seleccionada.assert_called_once_with("D:/firmas/firma.jpg")
+    # Mientras el hilo trabaja: barra visible y ningún resultado todavía.
+    modelo.procesar_firma_async.assert_called_once()
+    assert modelo.procesar_firma_async.call_args.args == ("D:/firmas/firma.jpg",)
+    vista.iniciar_progreso_firma.assert_called_once()
+    vista.terminar_progreso_firma.assert_not_called()
+    vista.establecer_ruta_firma.assert_not_called()
+    assert ctrl.procesando_firma
+
+    # Un segundo clic no lanza otro procesamiento.
+    ctrl.seleccionar_firma()
+    modelo.procesar_firma_async.assert_called_once()
+
+    modelo.procesar_firma_async.call_args.kwargs["al_terminar"](
+        ResultadoFirma(
+            ruta="D:/modelo/.tmp/firma_digital_seleccionada.png",
+            accion="fondo_removido",
+        )
+    )
+
+    assert not ctrl.procesando_firma
+    vista.terminar_progreso_firma.assert_called_once()
     vista.establecer_ruta_firma.assert_called_once_with(
         "D:/modelo/.tmp/firma_digital_seleccionada.png",
         ruta_var_original="D:/firmas/firma.jpg",
@@ -641,22 +661,152 @@ def test_config_seleccionar_firma_cancelado_no_hace_nada() -> None:
 
     ctrl.seleccionar_firma()
 
-    modelo.procesar_firma_seleccionada.assert_not_called()
+    modelo.procesar_firma_async.assert_not_called()
+    vista.iniciar_progreso_firma.assert_not_called()
     vista.establecer_ruta_firma.assert_not_called()
 
 
 def test_config_seleccionar_firma_error_conserva_original() -> None:
     ctrl, modelo, vista, _, _, dialogos = _controlador_config([])
     dialogos.elegir_imagen.return_value = "D:/firmas/firma.jpg"
-    modelo.procesar_firma_seleccionada.return_value = ResultadoFirma(
-        ruta="D:/firmas/firma.jpg", accion="original", error="sin onnx"
+    modelo.procesar_firma_async.side_effect = lambda ruta, **kw: kw["al_terminar"](
+        ResultadoFirma(ruta=ruta, accion="original", error="sin onnx")
     )
 
     ctrl.seleccionar_firma()
 
+    assert not ctrl.procesando_firma
+    vista.terminar_progreso_firma.assert_called_once()
     vista.establecer_ruta_firma.assert_called_once()
     assert "sin onnx" in vista.mostrar_mensaje.call_args.args[0]
     assert vista.mostrar_mensaje.call_args.args[1] == "danger"
+
+
+def test_modelo_procesa_firma_en_hilo_y_reporta_progreso(tmp_path: Path) -> None:
+    from PIL import Image, ImageDraw
+
+    imagen = Image.new("RGB", (300, 160), "white")
+    ImageDraw.Draw(imagen).line([(60, 90), (120, 50), (180, 110), (240, 60)], (20, 30, 120), 5)
+    origen = tmp_path / "firma.png"
+    imagen.save(origen)
+    _HiloFake.instancias.clear()
+    modelo = ModeloConfiguracion(fabrica_hilo=_HiloFake)
+    avances: list[tuple[float, float]] = []
+    resultados: list[ResultadoFirma] = []
+
+    with patch.object(menu_configuracion, "ruta_carpeta_modelo", return_value=tmp_path), patch(
+        "simat.imagenes.quitar_fondo_con_ia", side_effect=lambda img: img.copy()
+    ):
+        modelo.procesar_firma_async(
+            str(origen),
+            programar_ui=lambda cb: cb(),
+            al_avanzar=lambda desde, hasta: avances.append((desde, hasta)),
+            al_terminar=resultados.append,
+        )
+        hilo = _HiloFake.instancias[-1]
+        assert hilo.iniciado and hilo.daemon and not resultados
+        hilo.target()
+
+    # La firma queda en modelo/ sin esperar a Guardar.
+    assert resultados[0].error is None
+    assert Path(resultados[0].ruta) == tmp_path / "firma_digital.png"
+    assert (tmp_path / "firma_digital.png").is_file()
+    assert not any((tmp_path / ".tmp").iterdir())
+    # Los tramos son continuos: cada fase empieza donde terminó la anterior.
+    assert avances[0][0] == 0 and avances[-1][1] < 100 and len(avances) == 5
+    assert all(a[1] == b[0] for a, b in zip(avances, avances[1:]))
+
+
+def test_fallo_al_procesar_conserva_la_firma_anterior(tmp_path: Path) -> None:
+    (tmp_path / "firma_digital.png").write_bytes(b"anterior")
+    danada = tmp_path / "danada.jpg"
+    danada.write_bytes(b"no es una imagen")
+    with patch.object(menu_configuracion, "ruta_carpeta_modelo", return_value=tmp_path):
+        resultado = ModeloConfiguracion().procesar_firma_seleccionada(str(danada))
+    assert resultado.error and resultado.ruta == str(danada)
+    assert (tmp_path / "firma_digital.png").read_bytes() == b"anterior"
+
+
+def test_firma_procesada_se_recupera_si_se_cerro_sin_guardar(tmp_path: Path) -> None:
+    with patch.object(menu_configuracion, "ruta_carpeta_modelo", return_value=tmp_path), patch.object(
+        menu_configuracion, "obtener_configuracion", return_value=None
+    ), patch.object(menu_configuracion, "obtener_credenciales_portal", return_value=None):
+        assert ModeloConfiguracion().cargar().firma_digital == ""
+        (tmp_path / "firma_digital.png").write_bytes(b"png")
+        assert ModeloConfiguracion().cargar().firma_digital == str(tmp_path / "firma_digital.png")
+
+
+@pytest.mark.parametrize(
+    "pendientes,bloqueadas",
+    [
+        ([("Datos institucionales", "Firma digital"), ("SIMAT", "Usuario")],
+         {"SIMAT", "SGES", "Humano en línea"}),
+        ([("SIMAT", "Usuario"), ("SGES", "Usuario")], set()),
+        ([], set()),
+    ],
+)
+def test_pestanas_bloqueadas_hasta_guardar_institucion(pendientes, bloqueadas) -> None:
+    ctrl, _, vista, _, _, _ = _controlador_config(pendientes)
+    with patch.object(menu_configuracion, "ConfiguracionVista", return_value=vista):
+        ctrl.renderizar(Mock())
+    vista.bloquear_pestanas.assert_called_once_with(bloqueadas)
+
+
+@pytest.mark.parametrize(
+    "guardado_pendiente,vacios,activa,habilitado",
+    [
+        # Primera vez: solo importa la pestaña abierta.
+        (["Datos institucionales", "SIMAT"], ["Datos institucionales", "SIMAT"],
+         "Datos institucionales", False),
+        (["Datos institucionales", "SIMAT"], ["SIMAT"], "Datos institucionales", True),
+        (["SIMAT", "SGES"], ["SIMAT", "SGES"], "SIMAT", False),
+        (["SIMAT", "SGES"], ["SGES"], "SIMAT", True),
+        # Vaciar un dato ya guardado impide guardar desde cualquier pestaña.
+        ([], ["SIMAT"], "SGES", False),
+        ([], [], "SGES", True),
+    ],
+)
+def test_guardar_se_activa_solo_sin_campos_vacios(
+    guardado_pendiente, vacios, activa, habilitado
+) -> None:
+    ctrl, modelo, vista, _, _, _ = _controlador_config([(s, "x") for s in guardado_pendiente])
+    modelo.pendientes_formulario.return_value = [(s, "x") for s in vacios]
+    vista.pestana_activa.return_value = activa
+    ctrl._aplicar_bloqueos(modelo.pendientes_seguros())
+    vista.habilitar_guardar.assert_called_once_with(habilitado)
+
+
+def test_pendientes_formulario_ignora_espacios_y_exige_firma_en_disco(tmp_path: Path) -> None:
+    firma = tmp_path / "firma.png"
+    datos = DatosConfiguracion("IE", "1", "   ", str(firma), "u", "p", "url", "u", "p", "u", "p")
+    faltan = ModeloConfiguracion.pendientes_formulario
+    with patch.object(menu_configuracion, "ruta_carpeta_modelo", return_value=tmp_path):
+        assert [c for _, c in faltan(datos)] == ["Nombre del rector", "Firma digital"]
+        firma.write_bytes(b"png")
+        datos.nombre_rector = "Rector"
+        assert faltan(datos) == []
+
+
+def test_no_se_cambia_de_menu_mientras_se_procesa_la_firma() -> None:
+    mc, _, _, cfg_ctrl, _, otros = _armar_menu_principal(pendientes=[])
+    cfg_ctrl.procesando_firma = True
+
+    mc.select_menu("docentes")
+    mc.select_menu("config")
+
+    otros["docentes"].renderizar.assert_not_called()
+    cfg_ctrl.renderizar.assert_not_called()
+
+
+def test_aviso_inicial_es_breve_y_solo_si_faltan_datos() -> None:
+    for pendientes, esperado in (([("SGES", "Usuario")], 1), ([], 0)):
+        ctrl, _, vista, _, _, _ = _controlador_config(pendientes)
+        with patch.object(menu_configuracion, "ConfiguracionVista", return_value=vista):
+            ctrl.renderizar(Mock())
+        assert vista.mostrar_mensaje.call_count == esperado
+    assert TextosMenuPrincipal.AVISO_BLOQUEADO == (
+        "Diligencia todos los datos para avanzar en los demás procesos"
+    )
 
 
 def test_modelo_configuracion_pendientes_seguros_captura_fallos() -> None:

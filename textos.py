@@ -42,9 +42,7 @@ class TextosMenuPrincipal:
     CENTRO_AUTOMATIZACION = "Centro de automatización académica"
     BADGE = "  EduSync  "
     SUFIJO_BLOQUEADO = " (bloqueado)"
-    HINT_BLOQUEADO = "Menús bloqueados: completa y guarda Configuración para habilitarlos."
-    AVISO_BLOQUEADO_STATUS = "Completa y guarda Configuración para habilitar los demás menús."
-    AVISO_BLOQUEADO_MENSAJE = "Debes completar Configuración antes de entrar a otros menús."
+    AVISO_BLOQUEADO = "Diligencia todos los datos para avanzar en los demás procesos"
     PENDIENTE_LECTURA_FALLIDA = ("Configuración", "No se pudo leer la configuración local")
     SECCION_ACTIVA = "Sección activa: {seccion}"
 
@@ -212,8 +210,6 @@ class TextosConfiguracion:
     DOCUMENTO_IDENTIDAD = "Documento de identidad"
     GUARDAR = "Guardar"
 
-    AVISO_PREFIJO = "Para desbloquear los demás menús, completa y pulsa Guardar en:\n"
-
     DIALOGO_FIRMA_TITULO = "Seleccionar firma digital"
     DIALOGO_FIRMA_FILETYPES = (
         ("Imágenes (PNG o JPG)", "*.png *.jpg *.jpeg"),
@@ -222,6 +218,9 @@ class TextosConfiguracion:
         ("Todos los archivos", "*.*"),
     )
 
+    FIRMA_PROGRESO = "Procesando imagen... {porcentaje} %"
+    FIRMA_PROCESANDO_STATUS = "Procesando la imagen de la firma. Espera un momento..."
+    FIRMA_TERMINADA_STATUS = "Procesamiento de la imagen finalizado."
     FIRMA_ERROR_PROCESO = "No se pudo procesar la imagen automáticamente: {error}"
     FIRMA_ACCIONES = {
         "fondo_removido": "Imagen cargada: se quitó el fondo y se ajustó la firma.",
@@ -233,11 +232,7 @@ class TextosConfiguracion:
     GUARDAR_ERROR_TITULO = "Error"
     GUARDAR_ERROR = "No se pudo guardar la configuración. Intenta de nuevo."
     PARCIAL_STATUS = "Configuración guardada parcialmente. Faltan datos para habilitar los menús."
-    PARCIAL_MENSAJE = "Guardado, pero aún faltan datos obligatorios."
-    PARCIAL_DIALOGO_TITULO = "Faltan datos obligatorios"
-    PARCIAL_DIALOGO_PREFIJO = (
-        "Se guardó lo diligenciado, pero los demás menús seguirán bloqueados hasta completar:\n\n"
-    )
+    PARCIAL_MENSAJE = "Datos guardados. Continúa con {seccion}."
     COMPLETA_STATUS = "Configuración guardada. Todos los menús están habilitados."
     COMPLETA_MENSAJE = "Configuración guardada."
     COMPLETA_DIALOGO_TITULO = "Configuración guardada"

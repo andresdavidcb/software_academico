@@ -44,4 +44,5 @@ modelo/edusync.db-wal
 modelo/edusync.db-shm
 modelo/firma_digital.png
 modelo/.tmp/
+modelo/.respaldos/
 modelo/docentes.csv

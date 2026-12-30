@@ -226,8 +226,15 @@ class Dialogos:
 class BarraPestanas:
     """Componente de pestañas simple reutilizable (Configuración, Docentes, etc.)."""
 
-    def __init__(self, parent: tk.Frame, colores: dict[str, str]) -> None:
+    def __init__(
+        self,
+        parent: tk.Frame,
+        colores: dict[str, str],
+        *,
+        al_mostrar: Callable[[], None] | None = None,
+    ) -> None:
         self.colores = colores
+        self._al_mostrar = al_mostrar
         self.barra = tk.Frame(parent, bg=colores["card"])
         self.barra.pack(fill="x", pady=(0, 10))
         self.area = tk.Frame(parent, bg=colores["card"])
@@ -271,6 +278,16 @@ class BarraPestanas:
             )
         self.paneles[nombre].pack(fill="both", expand=True)
         self.actual = nombre
+        if self._al_mostrar is not None:
+            self._al_mostrar()
+
+    def bloquear(self, nombre: str, bloqueada: bool) -> None:
+        """Impide (o vuelve a permitir) abrir una pestaña con el ratón o el teclado."""
+        self.botones[nombre].configure(
+            state=tk.DISABLED if bloqueada else tk.NORMAL,
+            disabledforeground="#A3AFBF",
+            cursor="arrow" if bloqueada else "hand2",
+        )
 
     def mostrar_si_existe(self, nombre: str) -> None:
         if nombre in self.paneles:
