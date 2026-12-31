@@ -198,6 +198,29 @@ class VistaLogin:
         self.entry_usuario.focus_set()
 
 
+class VistaCarga:
+    """Pantalla de espera mientras se comprueba la sesión guardada."""
+
+    def __init__(self, parent: tk.Frame, colores: dict[str, str]) -> None:
+        self.widget_raiz = tk.Frame(parent, bg=colores["sidebar"])
+        centro = tk.Frame(self.widget_raiz, bg=colores["sidebar"])
+        centro.place(relx=0.5, rely=0.5, anchor="center")
+        dibujar_logo(centro, size=130, bg=colores["sidebar"]).pack(pady=(0, 20))
+        tk.Label(
+            centro,
+            text=TextosLogin.RESTAURANDO,
+            bg=colores["sidebar"],
+            fg=colores["white"],
+            font=("Segoe UI", 13),
+        ).pack()
+
+    def mostrar(self) -> None:
+        self.widget_raiz.pack(fill="both", expand=True)
+
+    def ocultar(self) -> None:
+        self.widget_raiz.pack_forget()
+
+
 class ControladorLogin:
     """Coordina la validación del login entre la Vista y el Modelo de auth."""
 
@@ -229,8 +252,33 @@ class ControladorLogin:
         usuario = vista.obtener_usuario().strip()
         contrasena = vista.obtener_contrasena()
 
+        self._validar(
+            vista,
+            lambda: self.modelo_auth.autenticar(usuario, contrasena),
+            TextosLogin.VALIDANDO,
+        )
+
+    def restaurar_sesion(self, al_terminar: Callable[[], None]) -> None:
+        """Entra sin pedir la contraseña con la sesión guardada.
+
+        ``al_terminar`` se llama siempre, haya podido entrar o no.
+        """
+        self._validar(
+            self._obtener_vista(),
+            self.modelo_auth.restaurar,
+            TextosLogin.RESTAURANDO,
+            al_terminar,
+        )
+
+    def _validar(
+        self,
+        vista: VistaLogin,
+        obtener_sesion: Callable[[], UsuarioSesion | None],
+        estado: str,
+        al_terminar: Callable[[], None] = lambda: None,
+    ) -> None:
         vista.establecer_error("")
-        self._establecer_estado(TextosLogin.VALIDANDO)
+        self._establecer_estado(estado)
         vista.establecer_cargando(True)
         self._validando = True
 
@@ -238,7 +286,7 @@ class ControladorLogin:
             sesion: UsuarioSesion | None = None
             mensaje = ""
             try:
-                sesion = self.modelo_auth.autenticar(usuario, contrasena)
+                sesion = obtener_sesion()
             except AuthError as error:
                 mensaje = str(error)
             except CuentaInhabilitadaError:
@@ -246,7 +294,14 @@ class ControladorLogin:
             except Exception as error:
                 registrar_error(error)
                 mensaje = TextosLogin.ERROR_CONEXION
-            self._programar_ui(lambda: self._terminar(vista, sesion, mensaje))
+
+            def _mostrar() -> None:
+                try:
+                    self._terminar(vista, sesion, mensaje)
+                finally:
+                    al_terminar()
+
+            self._programar_ui(_mostrar)
 
         self._fabrica_hilo(target=_trabajo, daemon=True).start()
 

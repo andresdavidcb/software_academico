@@ -32,6 +32,13 @@ solo lleva la dirección del proyecto y la llave pública
 
 En EduSync la persona escribe solo `<usuario>`.
 
+## Sesión recordada
+
+EduSync recuerda la sesión 24 horas desde que se escribe la contraseña. Guarda los tokens
+de Supabase (no la contraseña) en `modelo/edusync.db`, cifrados con el usuario de Windows.
+Cada vez que se abre, el servidor comprueba la cuenta. **Cerrar sesión** la borra; úsalo en
+equipos compartidos. El plazo está en `DURACION`, en `src/simat/sesion_guardada.py`.
+
 ## Suspender o reactivar
 
 El `superadmin` tiene un menú propio, sin los procesos: **Perfil de usuario** (por ahora solo

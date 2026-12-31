@@ -89,10 +89,12 @@ def _autotest_dependencias(ruta_salida: Path) -> int:
         "reportar_reprobados",
         "sincronizar_matriculas_sges",
         "simat.sesion",
+        "simat.sesion_guardada",
         "simat.auth",
         "simat.supabase_publico",
         "simat.configuracion",
         "simat.estado",
+        "simat.evaluaciones",
         "simat.personas",
         # WebDriver / Selenium y carga dinámica
         "selenium",

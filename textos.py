@@ -15,6 +15,8 @@ ANCHO = 1100
 ALTO = 700
 ANCHO_MIN = 980
 ALTO_MIN = 640
+# Si validar la sesión guardada tarda más, se muestra la pantalla de espera.
+MS_ESPERA_OCULTA = 1500
 MS_MENSAJE_TEMPORAL = 5000
 
 
@@ -29,6 +31,7 @@ class TextosLogin:
     PIE = "Acceso local de la aplicación EduSync."
     ESTADO_INICIAL = "Listo para iniciar sesión."
     VALIDANDO = "Validando credenciales..."
+    RESTAURANDO = "Recuperando tu sesión..."
     FALLO = "Inicio de sesión fallido."
     ERROR_CONEXION = "No se pudo iniciar sesión. Verifica la conexión e intenta de nuevo."
     CUENTA_INHABILITADA = "Tu cuenta está inhabilitada. Contacta al administrador."
@@ -130,7 +133,7 @@ class TextosFinalizacion:
 
     ID_EVALUACION = "evaluacion_docente"
     TITULO_EVALUACION = "Evaluación docente"
-    DESC_EVALUACION = "Inicia sesión en Humano en línea y muestra el portal unos segundos."
+    DESC_EVALUACION = "Busca a cada docente en Humano en línea y abre sus evidencias."
     STATUS_EVALUACION = "Conectando con Humano en línea..."
     STATUS_VERIFICACION = (
         "Humano en línea pide una verificación: resuélvela en la ventana de Chrome. "

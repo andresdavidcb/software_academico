@@ -15,19 +15,21 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from simat import sesion_guardada
 from simat.auth import (
     AccesoDenegadoError,
     AuthError,
     SesionServidor,
+    UsuarioApp,
     autenticar_usuario,
     consultar_acceso,
+    usuario_de_sesion,
 )
 from simat.estado import (
     formatear_fecha_estado,
     marcar_proceso_completado,
     obtener_estado_procesos,
 )
-
 from simat.proceso import ProcesoError
 
 
@@ -73,11 +75,56 @@ class ModeloAutenticacion:
         usuario_db = autenticar_usuario((usuario or "").strip(), contrasena or "")
         if str(usuario_db.estado).strip().lower() not in {"active", "activo"}:
             raise CuentaInhabilitadaError(usuario_db.username)
+        if isinstance(usuario_db.sesion, SesionServidor):
+            self._recordar(sesion_guardada.guardar, *usuario_db.sesion.tokens)
+            self._mantener_guardada(usuario_db.sesion)
+        return self._sesion_de(usuario_db)
+
+    def hay_sesion_guardada(self) -> bool:
+        try:
+            return sesion_guardada.obtener() is not None
+        except Exception as error:
+            registrar_error(error)
+            return False
+
+    def restaurar(self) -> UsuarioSesion | None:
+        """Entra con la sesión guardada, si el servidor confirma que sigue vigente.
+
+        Si la cuenta ya no tiene acceso, la olvida. Si solo falló la conexión, la conserva.
+        """
+        tokens = sesion_guardada.obtener()
+        if tokens is None:
+            return None
+        servidor = SesionServidor(*tokens)
+        self._mantener_guardada(servidor)
+        try:
+            return self._sesion_de(usuario_de_sesion(servidor))
+        except AccesoDenegadoError:
+            self.olvidar()
+            raise
+
+    def olvidar(self) -> None:
+        """Borra la sesión guardada: la próxima vez se pedirá la contraseña."""
+        self._recordar(sesion_guardada.borrar)
+
+    @staticmethod
+    def _sesion_de(usuario: UsuarioApp) -> UsuarioSesion:
         return UsuarioSesion(
-            nombre=usuario_db.username,
-            rol=usuario_db.rol or "",
-            servidor=usuario_db.sesion,
+            nombre=usuario.username, rol=usuario.rol or "", servidor=usuario.sesion
         )
+
+    def _mantener_guardada(self, servidor: SesionServidor) -> None:
+        servidor.al_renovar = lambda *tokens: self._recordar(
+            sesion_guardada.actualizar, *tokens
+        )
+
+    @staticmethod
+    def _recordar(accion: Callable[..., None], *datos: str) -> None:
+        # No poder recordar la sesión no debe impedir el uso de la aplicación.
+        try:
+            accion(*datos)
+        except Exception as error:
+            registrar_error(error)
 
 
 class ModeloProcesos:

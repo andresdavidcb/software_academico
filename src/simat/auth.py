@@ -11,7 +11,7 @@ import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from simat.supabase_publico import (
     DOMINIO_CORREO_INTERNO,
@@ -71,12 +71,21 @@ def correo_de_usuario(usuario: str) -> str:
 
 
 class SesionServidor:
-    """Sesión abierta en Supabase. Solo vive en memoria: nunca se guarda en disco."""
+    """Sesión abierta en Supabase.
+
+    ``al_renovar`` recibe los tokens nuevos cada vez que cambian: el de renovación es de un
+    solo uso, así que una copia guardada debe actualizarse.
+    """
 
     def __init__(self, token: str, token_renovacion: str = "") -> None:
         self._token = token
         self._token_renovacion = token_renovacion
         self._candado = threading.Lock()
+        self.al_renovar: Callable[[str, str], None] | None = None
+
+    @property
+    def tokens(self) -> tuple[str, str]:
+        return self._token, self._token_renovacion
 
     def llamar(self, funcion: str, cuerpo: dict[str, Any] | None = None) -> tuple[int, Any]:
         """Ejecuta una función del servidor; renueva la sesión si venció (1 hora)."""
@@ -103,6 +112,8 @@ class SesionServidor:
             if estado == 200 and isinstance(datos, dict) and datos.get("access_token"):
                 self._token = str(datos["access_token"])
                 self._token_renovacion = str(datos.get("refresh_token") or "")
+                if self.al_renovar is not None:
+                    self.al_renovar(*self.tokens)
                 return
             if estado in (400, 401, 403):
                 raise AccesoDenegadoError(MSG_SESION_VENCIDA)
@@ -168,7 +179,11 @@ def autenticar_usuario(username: str, password: str) -> UsuarioApp:
     if not usuario or not password:
         raise AuthError("Ingresa usuario y contraseña.")
 
-    sesion = _iniciar_sesion(usuario, password)
+    return usuario_de_sesion(_iniciar_sesion(usuario, password))
+
+
+def usuario_de_sesion(sesion: SesionServidor) -> UsuarioApp:
+    """Datos de la persona dueña de la sesión, si su acceso sigue vigente."""
     contexto = consultar_acceso(sesion)
     return UsuarioApp(
         username=str(contexto["username"]),

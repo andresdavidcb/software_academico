@@ -48,13 +48,14 @@ from textos import (
     ANCHO_MIN,
     APP_NAME,
     APP_TAGLINE,
+    MS_ESPERA_OCULTA,
     MS_MENSAJE_TEMPORAL,
     TextosFinalizacion,
     TextosLogin,
     TextosMenuPrincipal,
     TextosProcesos,
 )
-from vista_login import ControladorLogin, VistaLogin
+from vista_login import ControladorLogin, VistaCarga, VistaLogin
 
 # Constantes de compatibilidad para código externo que las importaba de interfaz.py
 MENSAJE_CONFIRMACION = TextosFinalizacion.MENSAJE_CONFIRMACION
@@ -95,6 +96,8 @@ class EduSyncApp(tk.Tk):
         self._construir_modulos()
         self._build_ui()
         self.show_login()
+        if self.modelo_auth.hay_sesion_guardada():
+            self._restaurar_sesion()
 
     # ------------------------- Composición MVC ------------------------- #
 
@@ -205,6 +208,8 @@ class EduSyncApp(tk.Tk):
             programar_ui=lambda cb: self.after(0, cb),
         )
 
+        self.vista_carga = VistaCarga(self.container, self.colors)
+
         # Menú principal (barra lateral + contenedor de cada módulo)
         self.menu_vista = MenuPrincipalVista(
             self.app_view,
@@ -290,8 +295,28 @@ class EduSyncApp(tk.Tk):
         self.vista_login.limpiar()
         self.after(100, self.vista_login.enfocar_usuario)
 
+    def _restaurar_sesion(self) -> None:
+        """Valida la sesión guardada con la ventana oculta y la muestra ya en su pantalla."""
+        self.withdraw()
+        self.login_view.pack_forget()
+        self.vista_carga.mostrar()
+        # Con internet lento se muestra la espera: parecería que la aplicación no abrió.
+        espera = self.after(MS_ESPERA_OCULTA, self.deiconify)
+
+        def _al_terminar() -> None:
+            self.after_cancel(espera)
+            if not self.user_name:
+                self.vista_carga.ocultar()
+                self.login_view.pack(fill="both", expand=True)
+                self.vista_login.enfocar_usuario()
+            self.deiconify()
+
+        # El hilo solo puede avisar a la ventana cuando mainloop ya está en marcha.
+        self.after(0, lambda: self.controlador_login.restaurar_sesion(_al_terminar))
+
     def show_app(self) -> None:
         self.login_view.pack_forget()
+        self.vista_carga.ocultar()
         self.app_view.pack(fill="both", expand=True)
         if self.menu_controlador.keys_visibles == TextosMenuPrincipal.KEYS_SUPERADMIN:
             self.select_menu(TextosMenuPrincipal.KEY_USUARIOS)
@@ -336,6 +361,7 @@ class EduSyncApp(tk.Tk):
         self.vista_login.establecer_error(mensaje)
 
     def _cerrar_sesion(self) -> None:
+        self.modelo_auth.olvidar()
         self.user_name = ""
         self.user_var.set("")
         self.modelo_procesos.limpiar_estados()

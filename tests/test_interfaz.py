@@ -613,6 +613,7 @@ def test_refresco_interno_no_abre_menu_bloqueado() -> None:
 def test_show_app_abre_config_si_incompleta_y_fin_si_completa() -> None:
     app = object.__new__(interfaz.EduSyncApp)
     app.login_view = Mock()
+    app.vista_carga = Mock()
     app.app_view = Mock()
     app.select_menu = Mock()
     app._configuracion_completa_segura = Mock(return_value=False)
