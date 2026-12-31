@@ -15,6 +15,10 @@ from simat.sesion import (
 )
 
 
+class ProcesoError(RuntimeError):
+    """Fallo cuyo mensaje se puede mostrar tal cual a la persona."""
+
+
 class ProcesoSimat(ABC):
     """Base de los procesos que necesitan una sesión en SIMAT.
 

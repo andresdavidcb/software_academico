@@ -28,6 +28,8 @@ from simat.estado import (
     obtener_estado_procesos,
 )
 
+from simat.proceso import ProcesoError
+
 
 def registrar_error(error: BaseException) -> None:
     """Guarda el detalle técnico del fallo para diagnosticar incidencias."""
@@ -126,7 +128,7 @@ class ModeloProcesos:
         proceso_id: str | None,
         programar_ui: Callable[[Callable[[], None]], None],
         al_exito: Callable[[str | None], None],
-        al_error: Callable[[], None],
+        al_error: Callable[..., None],
         al_finalizar: Callable[[], None],
         al_sin_acceso: Callable[[AuthError], None],
     ) -> None:
@@ -158,6 +160,10 @@ class ModeloProcesos:
                 return
             try:
                 proceso.ejecutar(esperar_enter=False)  # type: ignore[attr-defined]
+            except ProcesoError as error:
+                registrar_error(error)
+                motivo = str(error)
+                programar_ui(lambda: al_error(motivo))
             except (Exception, SystemExit) as error:
                 registrar_error(error)
                 programar_ui(al_error)

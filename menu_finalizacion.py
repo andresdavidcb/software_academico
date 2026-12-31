@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import tkinter as tk
+from typing import Callable
 
 from consolidados_sges import GeneradorConsolidadoFinal
+from evaluacion_docente import EvaluadorDocente
 from menu_base import (
     AccionMenu,
     CallbacksProceso,
@@ -25,6 +27,11 @@ class FinalizacionModelo:
 
     def crear_consolidado(self, *, limpiar_antes: bool) -> GeneradorConsolidadoFinal:
         return GeneradorConsolidadoFinal(limpiar_antes=limpiar_antes)
+
+    def crear_evaluador(
+        self, *, al_verificar: Callable[[bool], None]
+    ) -> EvaluadorDocente:
+        return EvaluadorDocente(al_verificar=al_verificar)
 
 
 class FinalizacionVista(VistaTarjetasProcesos):
@@ -79,6 +86,13 @@ class FinalizacionControlador(ControladorProcesoBase):
                 self.proximamente,
                 False,
             ),
+            AccionMenu(
+                TextosFinalizacion.ID_EVALUACION,
+                TextosFinalizacion.TITULO_EVALUACION,
+                TextosFinalizacion.DESC_EVALUACION,
+                self.evaluar_docentes,
+                True,
+            ),
         ]
 
     def renderizar(self, contenedor: tk.Frame) -> None:
@@ -114,6 +128,22 @@ class FinalizacionControlador(ControladorProcesoBase):
             self.modelo.crear_consolidado(limpiar_antes=limpiar_antes),
             TextosFinalizacion.STATUS_CONSOLIDADO,
             proceso_id=proceso_id,
+        )
+
+    def evaluar_docentes(self) -> None:
+        def avisar(pendiente: bool) -> None:
+            texto = (
+                TextosFinalizacion.STATUS_VERIFICACION
+                if pendiente
+                else TextosFinalizacion.STATUS_VERIFICADO
+            )
+            # Llega desde el hilo del proceso: solo el hilo de la ventana puede dibujar.
+            self.callbacks.programar_ui(lambda: self.callbacks.establecer_estado(texto))
+
+        # Sin proceso_id: aún no evalúa a nadie, así que no se marca como realizado.
+        self.iniciar_proceso(
+            self.modelo.crear_evaluador(al_verificar=avisar),
+            TextosFinalizacion.STATUS_EVALUACION,
         )
 
     def proximamente(self) -> None:

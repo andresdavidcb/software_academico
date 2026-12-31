@@ -127,6 +127,17 @@ class TextosFinalizacion:
     ID_EFICIENCIA = "eficiencia_interna"
     TITULO_EFICIENCIA = "Generar cuadro de eficiencia interna"
     DESC_EFICIENCIA = "Módulo en preparación. Próximamente disponible."
+
+    ID_EVALUACION = "evaluacion_docente"
+    TITULO_EVALUACION = "Evaluación docente"
+    DESC_EVALUACION = "Inicia sesión en Humano en línea y muestra el portal unos segundos."
+    STATUS_EVALUACION = "Conectando con Humano en línea..."
+    STATUS_VERIFICACION = (
+        "Humano en línea pide una verificación: resuélvela en la ventana de Chrome. "
+        "EduSync continuará solo."
+    )
+    STATUS_VERIFICADO = "Verificación completada. Continuando..."
+
     PROXIMAMENTE_MENSAJE = (
         "El módulo 'Generar cuadro de eficiencia interna' estará disponible en una próxima fase."
     )

@@ -362,6 +362,50 @@ def crear_tarjeta_formulario(
     return cuerpo
 
 
+class ZonaDesplazable(tk.Frame):
+    """Marco cuyo ``contenido`` se desplaza en vertical solo cuando no cabe."""
+
+    def __init__(self, parent: tk.Frame, colores: dict[str, str]) -> None:
+        super().__init__(parent, bg=colores["card"])
+        self._lienzo = tk.Canvas(
+            self, bg=colores["card"], highlightthickness=0, bd=0, height=1, yscrollincrement=40
+        )
+        self._barra = ttk.Scrollbar(self, orient="vertical", command=self._lienzo.yview)
+        self._lienzo.configure(yscrollcommand=self._barra.set)
+        self._lienzo.pack(side="left", fill="both", expand=True)
+        self.contenido = tk.Frame(self._lienzo, bg=colores["card"])
+        self._ventana = self._lienzo.create_window(0, 0, window=self.contenido, anchor="nw")
+        self._cabe = True
+        self.contenido.bind("<Configure>", lambda _e: self._ajustar())
+        self._lienzo.bind("<Configure>", lambda _e: self._ajustar())
+        # La rueda debe funcionar también con el puntero sobre las tarjetas.
+        self.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self._rueda))
+        self.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
+        self.bind("<Destroy>", self._al_destruir)
+
+    def _al_destruir(self, evento: tk.Event) -> None:
+        if evento.widget is self:
+            self.unbind_all("<MouseWheel>")
+
+    def _ajustar(self) -> None:
+        self._lienzo.itemconfigure(self._ventana, width=self._lienzo.winfo_width())
+        alto = self.contenido.winfo_reqheight()
+        self._lienzo.configure(scrollregion=(0, 0, 0, alto))
+        cabe = alto <= self._lienzo.winfo_height()
+        if cabe == self._cabe:
+            return
+        self._cabe = cabe
+        if cabe:
+            self._barra.pack_forget()
+            self._lienzo.yview_moveto(0)
+        else:
+            self._barra.pack(side="right", fill="y", before=self._lienzo)
+
+    def _rueda(self, evento: tk.Event) -> None:
+        if not self._cabe:
+            self._lienzo.yview_scroll(-1 if evento.delta > 0 else 1, "units")
+
+
 def crear_tabla(
     parent: tk.Frame, columnas: dict[str, tuple[str, int]], colores: dict[str, str]
 ) -> tuple[ttk.Treeview, ttk.Scrollbar]:

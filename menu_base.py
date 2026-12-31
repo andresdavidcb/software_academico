@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from componentes import Dialogos, etiqueta_estado_realizado
+from componentes import Dialogos, ZonaDesplazable, etiqueta_estado_realizado
 from modelo_procesos import AccesoDenegadoError, AuthError, ModeloProcesos
 from textos import TextosProcesos
 
@@ -154,9 +154,11 @@ class ControladorProcesoBase(ControladorMenuBase):
         self.callbacks.establecer_estado(TextosProcesos.SIN_COMPROBAR_STATUS)
         self.dialogos.error(TextosProcesos.SIN_COMPROBAR_TITULO, str(error))
 
-    def _mostrar_error(self) -> None:
+    def _mostrar_error(self, motivo: str = "") -> None:
         self.callbacks.establecer_estado(TextosProcesos.ERROR_STATUS)
-        self.dialogos.error(TextosProcesos.ERROR_TITULO, TextosProcesos.ERROR_MENSAJE)
+        self.dialogos.error(
+            TextosProcesos.ERROR_TITULO, motivo or TextosProcesos.ERROR_MENSAJE
+        )
 
     def _mostrar_exito(self, proceso_id: str | None = None) -> None:
         if proceso_id:
@@ -183,9 +185,10 @@ class VistaTarjetasProcesos:
     ) -> None:
         self.colores = colores
         self.action_buttons: list[tk.Button] = []
-        grid = tk.Frame(contenedor, bg=colores["card"])
-        grid.pack(fill="both", expand=True, anchor="nw")
-        self.widget_raiz = grid
+        zona = ZonaDesplazable(contenedor, colores)
+        zona.pack(fill="both", expand=True, anchor="nw")
+        self.widget_raiz = zona
+        grid = zona.contenido
 
         for i, accion in enumerate(acciones):
             self._crear_tarjeta(grid, i, accion, estado_de(accion.id))
@@ -213,7 +216,7 @@ class VistaTarjetasProcesos:
         card.grid(row=indice, column=0, sticky="ew", padx=10, pady=4)
         grid.grid_columnconfigure(0, weight=1)
 
-        # Textos a la izquierda y botón a la derecha: tres procesos caben sin scroll.
+        # Textos a la izquierda y botón a la derecha para aprovechar el alto.
         zona_boton = tk.Frame(card, bg=card_bg)
         zona_boton.pack(side="right", padx=(18, 0))
         zona_texto = tk.Frame(card, bg=card_bg)
@@ -227,7 +230,7 @@ class VistaTarjetasProcesos:
             font=("Segoe UI", 13, "bold"),
             anchor="w",
             justify="left",
-            wraplength=350,
+            wraplength=335,
         ).pack(anchor="w", fill="x")
 
         if completado:
@@ -241,7 +244,7 @@ class VistaTarjetasProcesos:
             font=("Segoe UI", 9),
             anchor="w",
             justify="left",
-            wraplength=360,
+            wraplength=335,
         ).pack(anchor="w", pady=(6, 0), fill="x")
 
         if completado and fecha:

@@ -33,6 +33,7 @@ from modelo_procesos import (
     ModeloProcesos,
     UsuarioSesion,
 )
+from simat.proceso import ProcesoError
 from textos import (
     TextosConfiguracion,
     TextosDocentes,
@@ -205,8 +206,9 @@ def test_menu_estructura_requerida() -> None:
         "Generar consolidado final",
         "Registrar reprobados",
         "Generar cuadro de eficiencia interna",
+        "Evaluación docente",
     ]
-    assert [a.habilitado for a in fin.acciones] == [True, True, False]
+    assert [a.habilitado for a in fin.acciones] == [True, True, False, True]
     assert [a.titulo for a in inicio.acciones] == [
         "Generar reporte de matrículas SIMAT",
         "Matrículas masivas",
@@ -421,6 +423,33 @@ def test_docentes_sges_usa_proceso_id_correcto() -> None:
         _HiloFake.instancias[0].target()
     marcar.assert_called_once_with("andre", "docentes_sges")
     proceso_fake.ejecutar.assert_called_once_with(esperar_enter=False)
+
+
+def test_evaluacion_docente_se_ejecuta_sin_marcarse_como_realizada() -> None:
+    modelo_proc = _fabrica_modelos_procesos()
+    ctrl = FinalizacionControlador(
+        modelo=FinalizacionModelo(), colores={}, modelo_config=_ModeloConfigFake([]),
+        modelo_procesos=modelo_proc, dialogos=Mock(), callbacks=_callbacks_mock(),
+    )
+    proceso = Mock()
+    with patch.object(
+        ctrl.modelo, "crear_evaluador", return_value=proceso
+    ) as crear, patch.object(modelo_proc, "marcar_completado") as marcar:
+        ctrl.evaluar_docentes()
+        avisar = crear.call_args.kwargs["al_verificar"]
+        avisar(True)
+        ctrl.callbacks.establecer_estado.assert_called_with(TextosFinalizacion.STATUS_VERIFICACION)
+        avisar(False)
+        ctrl.callbacks.establecer_estado.assert_called_with(TextosFinalizacion.STATUS_VERIFICADO)
+        _HiloFake.instancias[0].target()
+    proceso.ejecutar.assert_called_once_with(esperar_enter=False)
+    marcar.assert_not_called()
+
+    # Un rechazo del portal se explica con su motivo, no con el mensaje general.
+    proceso.ejecutar.side_effect = ProcesoError("Contraseña incorrecta")
+    with patch.object(modelo_procesos, "registrar_error"):
+        _HiloFake.instancias[0].target()
+    ctrl.dialogos.error.assert_called_once_with("Error", "Contraseña incorrecta")
 
 
 def test_iniciar_proceso_no_ejecuta_si_falta_configuracion() -> None:

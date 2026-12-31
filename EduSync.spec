@@ -64,6 +64,7 @@ HIDDEN_IMPORTS = list(dict.fromkeys([
     'vista_login',
     'cargar_docentes',
     'consolidados_sges',
+    'evaluacion_docente',
     'generar_reporte_simat',
     'matriculas_masivas',
     'reportar_reprobados',
