@@ -155,7 +155,7 @@ def test_elige_el_ultimo_anio(opciones, esperado) -> None:
 
 
 def test_un_docente_con_fallo_no_detiene_a_los_demas(monkeypatch) -> None:
-    for nombre in ("abrir_evaluacion_docentes", "seleccionar_ultima_evaluacion"):
+    for nombre in ("abrir_evaluacion_docentes", "seleccionar_ultima_evaluacion", "abrir_evidencias"):
         monkeypatch.setattr(ev, nombre, Mock())
     vistos = []
 
@@ -164,6 +164,7 @@ def test_un_docente_con_fallo_no_detiene_a_los_demas(monkeypatch) -> None:
         if docente.documento == "222":
             raise ProcesoError("No aparece")
 
+    monkeypatch.setattr(ev, "registrar_error", Mock())
     evaluacion = Mock()
     monkeypatch.setattr(ev, "registrar_evidencias", registrar)
     monkeypatch.setattr(ev, "registrar_evaluacion", evaluacion)
@@ -171,6 +172,7 @@ def test_un_docente_con_fallo_no_detiene_a_los_demas(monkeypatch) -> None:
     with pytest.raises(ProcesoError, match=r"1 de 3 docentes:\n\n222 DOS: No aparece"):
         ev.EvaluadorDocente().procesar(driver, DOCENTES)
     assert vistos == ["111", "222", "333"]
+    assert ev.abrir_evidencias.call_count == 3  # una sola entrada por docente
     assert [c.args[1].documento for c in evaluacion.call_args_list] == ["111", "333"]
 
 
@@ -185,19 +187,133 @@ def test_solo_abre_la_fila_del_documento_exacto(fila, coincide) -> None:
     assert (ev._boton_evidencia(driver, "111") is boton) is coincide
 
 
+def test_reposo_exige_dos_lecturas_seguidas(monkeypatch) -> None:
+    monkeypatch.setattr(ev.time, "sleep", lambda _s: None)
+    driver = Mock()
+    driver.execute_script.side_effect = [True, False, True, True]
+    ev._esperar_reposo(driver)
+    assert driver.execute_script.call_count == 4
+
+
+def _boton(**atributos):
+    return Mock(text="", get_attribute=atributos.get, is_displayed=lambda: True)
+
+
+def test_boton_buscar_alternativo_nunca_es_otro_envio() -> None:
+    por_id, eliminar = _boton(id="ctl12_btnBuscar"), _boton(value="Eliminar")
+    buscar, guardar = _boton(value="Buscar"), _boton(value="Guardar")
+
+    def elegir(ids, envios, alternativo):
+        driver = Mock(find_elements=lambda *s: ids if s == ev.BOTON_BUSCAR else envios)
+        return ev._boton_buscar(driver, alternativo)
+
+    assert elegir([por_id], [eliminar, buscar], False) is por_id
+    assert elegir([por_id], [eliminar, buscar], True) is buscar
+    assert elegir([], [eliminar, buscar], False) is buscar
+    assert elegir([], [eliminar, guardar], True) is None
+    assert elegir([], [eliminar], False) is None  # ni siquiera si es el único visible
+
+
+def test_si_la_busqueda_no_responde_usa_la_alternativa(monkeypatch) -> None:
+    intentos = []
+    monkeypatch.setattr(ev, "TIMEOUT_RESULTADO", 0)
+    monkeypatch.setattr(ev, "_buscar_docente", lambda _d, _doc, alt: intentos.append(alt))
+    monkeypatch.setattr(ev, "_boton_evidencia", lambda *_a: Mock() if intentos[-1] else None)
+    monkeypatch.setattr(ev, "_actuar_y_esperar", Mock())
+    ev.abrir_evidencias(Mock(), DOCENTES[0])
+    assert intentos == [False, True]
+
+
+class _PortalEvidencias:
+    """Portal simulado; ``guarda`` indica cuántas evidencias conserva de verdad."""
+
+    def __init__(self, monkeypatch, lista=(), guarda=99, cierra=True) -> None:
+        self.lista, self.enviadas, self.abierto = list(lista), [], False
+        self.driver = Mock()
+
+        def guardar(_driver, texto, fecha, *, continuar) -> None:
+            assert fecha.strftime(ev.FORMATO_FECHA) == "30/11/2026"
+            self.enviadas.append((texto, continuar))
+            self.abierto = continuar or not cierra
+            if len(self.enviadas) <= guarda:
+                self.lista.append(texto.upper())
+
+        monkeypatch.setattr(ev, "TIMEOUT_FORMULARIO", 0)
+        monkeypatch.setattr(ev, "_guardar_evidencia", guardar)
+        monkeypatch.setattr(ev, "_formulario_abierto", lambda _d: self.abierto)
+        monkeypatch.setattr(
+            ev, "leer_evidencias_registradas", lambda _d: {ev.normalizar(t) for t in self.lista}
+        )
+
+    def registrar(self) -> None:
+        ev.registrar_evidencias(self.driver, ANA)
+
+
+ANA = DocenteEvaluado("111", "ANA", ("Plan de área", "Acta", "Fotos"))
+
+
+def test_solo_la_ultima_deja_de_continuar_insertando(monkeypatch) -> None:
+    portal = _PortalEvidencias(monkeypatch)
+    portal.registrar()
+    assert portal.enviadas == [("Plan de área", True), ("Acta", True), ("Fotos", False)]
+    portal.registrar()  # repetir el proceso no duplica
+    assert len(portal.enviadas) == 3
+
+
+def test_la_ultima_pendiente_puede_no_ser_la_ultima_del_excel(monkeypatch) -> None:
+    portal = _PortalEvidencias(monkeypatch, ["FOTOS"])
+    portal.registrar()
+    assert portal.enviadas == [("Plan de área", True), ("Acta", False)]
+
+
+def test_evidencias_que_no_quedan_guardadas(monkeypatch) -> None:
+    with pytest.raises(ev.RegistroNoConfirmado, match="no aparecen"):
+        _PortalEvidencias(monkeypatch, guarda=0).registrar()
+    with pytest.raises(ev.RegistroNoConfirmado, match="siguió abierto"):
+        _PortalEvidencias(monkeypatch, cierra=False).registrar()
+    with pytest.raises(ProcesoError, match="1 de 3") as fallo:
+        _PortalEvidencias(monkeypatch, guarda=2).registrar()
+    assert not isinstance(fallo.value, ev.RegistroNoConfirmado)
+
+
+def test_registro_sin_confirmar_detiene_a_los_demas_docentes(monkeypatch) -> None:
+    monkeypatch.setattr(ev, "registrar_error", Mock())
+    procesar = Mock(side_effect=ev.RegistroNoConfirmado("revisa"))
+    evaluador = ev.EvaluadorDocente()
+    monkeypatch.setattr(evaluador, "_procesar_docente", procesar)
+    with pytest.raises(ProcesoError, match="revisa"):
+        evaluador.procesar(Mock(), DOCENTES)
+    assert procesar.call_count == 1
+
+
+def test_docente_sin_evidencias_en_el_excel() -> None:
+    with pytest.raises(ProcesoError, match="Excel"):
+        ev.registrar_evidencias(None, DOCENTES[0])
+
+
 @pytest.mark.parametrize(
-    "atributos,espera",
+    "visibles,abierto",
     [
-        ({"onchange": "setTimeout('__doPostBack()', 0)"}, True),
-        ({"onclick": "WebForm_DoPostBackWithOptions()"}, True),
-        ({"href": "javascript:__doPostBack('x','')"}, True),
-        ({"type": "submit"}, True),
-        ({"type": "button", "onclick": "abrir()"}, False),
+        ({ev.CAMPO_EVIDENCIA}, False),  # la lista también tiene un campo Evidencia
+        ({ev.CASILLA_CONTINUAR, ev.BOTON_ACEPTAR}, True),
+        ({ev.BOTON_ACEPTAR}, False),
     ],
 )
-def test_espera_la_recarga_segun_el_elemento(monkeypatch, atributos, espera) -> None:
-    cargada = Mock()
-    monkeypatch.setattr(ev, "esperar_carga_completa", cargada)
-    driver = Mock(window_handles=["a"])
-    ev._actuar_y_esperar(driver, Mock(get_attribute=atributos.get), Mock())
-    assert cargada.called is espera
+def test_reconoce_el_formulario_de_evidencia(visibles, abierto) -> None:
+    driver = Mock(find_elements=lambda *s: [_boton()] if s in visibles else [])
+    assert ev._formulario_abierto(driver) is abierto
+
+
+@pytest.mark.parametrize("clics_necesarios,abre", [(1, True), (2, True), (9, False)])
+def test_nuevo_se_reintenta_hasta_abrir_el_formulario(monkeypatch, clics_necesarios, abre) -> None:
+    clics = []
+    monkeypatch.setattr(ev, "TIMEOUT_FORMULARIO", 0)
+    monkeypatch.setattr(ev, "_esperar_elemento", Mock())
+    monkeypatch.setattr(ev, "_actuar_y_esperar", lambda *_a: clics.append(1))
+    monkeypatch.setattr(ev, "_formulario_abierto", lambda _d: len(clics) >= clics_necesarios)
+    if abre:
+        ev.abrir_nueva_evidencia(Mock())
+        assert len(clics) == clics_necesarios
+    else:
+        with pytest.raises(ProcesoError, match="no abrió el formulario"):
+            ev.abrir_nueva_evidencia(Mock())

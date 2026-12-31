@@ -1,8 +1,8 @@
 """Evaluación docente en el portal Humano en línea.
 
 Recorre los docentes del Excel de evaluaciones: busca a cada uno en la evaluación del
-último año y abre sus evidencias. Aún no registra nada: esos pasos se agregarán en
-``registrar_evidencias`` y ``registrar_evaluacion``.
+último año y registra las evidencias que falten. La evaluación está pendiente
+(``registrar_evaluacion``).
 
 Si el portal pide un captcha, el proceso espera a que la persona lo resuelva en Chrome;
 nunca intenta resolverlo ni evitarlo.
@@ -14,6 +14,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from datetime import date
 
 from selenium.common.exceptions import (
     NoSuchElementException,
@@ -21,25 +22,31 @@ from selenium.common.exceptions import (
     TimeoutException,
 )
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
+from modelo_procesos import registrar_error
 from simat.entorno import cargar_env
 from simat.evaluaciones import DocenteEvaluado, leer_docentes
 from simat.proceso import ProcesoError
 from simat.sesion import (
     Credenciales,
     abrir_navegador,
+    aceptar_alerta_si_existe,
     escribir,
     esperar_carga_completa,
     hacer_clic,
 )
+from simat.texto import normalizar
 
 TIMEOUT = 30
-# La búsqueda ya terminó: si el docente no está, no hace falta esperar más.
+# Con la página ya en reposo, margen para que aparezca la fila del docente.
 TIMEOUT_RESULTADO = 8
+# Con la página ya en reposo, margen para que Nuevo muestre el formulario.
+TIMEOUT_FORMULARIO = 8
 # Tiempo para que la persona resuelva el captcha.
 TIMEOUT_VERIFICACION = 300
 MAX_FALLOS_VISIBLES = 10
@@ -67,11 +74,22 @@ ENLACE_EVALUACION_DOCENTES = (By.XPATH, '//*[@id="PanelIzquierdoUC1_lkEvaluacion
 LISTA_EVALUACIONES = (By.XPATH, '//*[@id="ctl12_ddlCodEvaluacion"]')
 CAMPO_EMPLEADO = (By.XPATH, '//*[@id="ctl12_txtCodEmpleado"]')
 BOTON_BUSCAR = (By.XPATH, '//*[@id="ctl12_btnBuscar"]')
+BOTONES_ENVIO = (By.CSS_SELECTOR, '[type="submit"]')
 # El número de fila (ctl03) cambia según el resultado; se elige la fila del docente.
 BOTONES_EVIDENCIA = (
     By.XPATH,
     '//*[starts-with(@id, "ctl12_dgEvaluacionEmpleadoFlt_ctl") and contains(@id, "_cmdEvidencia")]',
 )
+
+ENLACE_NUEVA_EVIDENCIA = (By.XPATH, '//*[@id="ctl12_lkbNuevo"]')
+CASILLA_CONTINUAR = (By.ID, "ctl12_chkContinuarInsertando")
+CAMPO_EVIDENCIA = (By.XPATH, '//*[@id="ctl12_txtEvidencia"]')
+CAMPO_FECHA = (By.XPATH, '//*[@id="ctl12_txtFechaInclusion"]')
+BOTON_ACEPTAR = (By.XPATH, '//*[@id="ctl12_btnAceptar"]')
+FORMATO_FECHA = "%d/%m/%Y"
+# Fija y no la de hoy: el portal solo acepta fechas dentro del periodo evaluado.
+# Hay que cambiarla cada año.
+FECHA_INCLUSION = date(2026, 11, 30)
 
 
 def obtener_credenciales_humano() -> Credenciales:
@@ -240,36 +258,46 @@ def _indice_ultimo_anio(opciones: list[tuple[str, str]]) -> int | None:
     return max(candidatas)[1] if candidatas else None
 
 
-def _actuar_y_esperar(
-    driver: WebDriver, elemento: WebElement, accion: Callable[[], None]
-) -> None:
-    """Ejecuta ``accion`` y, si el elemento recarga la página, espera a que termine."""
-    atributos = " ".join(
-        elemento.get_attribute(a) or "" for a in ("onchange", "onclick", "href")
-    )
-    # Cubre __doPostBack y WebForm_DoPostBackWithOptions.
-    recarga = "dopostback" in atributos.lower() or (
-        elemento.get_attribute("type") in ("submit", "image")
-    )
-    # La marca desaparece si carga otra página; si la recarga es parcial, avisa endRequest.
-    driver.execute_script(
-        """window.edusyncEspera = true;
-        if (window.Sys && Sys.WebForms && Sys.WebForms.PageRequestManager)
-            Sys.WebForms.PageRequestManager.getInstance().add_endRequest(
-                function () { window.edusyncEspera = false; });"""
-    )
+# beforeunload avisa que la página ya se está yendo, aunque la siguiente aún no llegue.
+_VIGILAR_SALIDA = """
+if (window.edusyncSaliendo === undefined) {
+    window.edusyncSaliendo = false;
+    window.addEventListener('beforeunload', function () { window.edusyncSaliendo = true; });
+}
+"""
+_EN_REPOSO = """
+var parcial = window.Sys && Sys.WebForms && Sys.WebForms.PageRequestManager
+    && Sys.WebForms.PageRequestManager.getInstance().get_isInAsyncPostBack();
+return document.readyState === 'complete' && !window.edusyncSaliendo && !parcial
+    && !(window.jQuery && jQuery.active);
+"""
+
+
+def _esperar_reposo(driver: WebDriver) -> None:
+    """Espera a que la página termine de cargar y no tenga peticiones en curso.
+
+    Exige dos lecturas seguidas: una recarga puede empezar un instante después del clic.
+    """
+    seguidas = 0
+
+    def en_reposo(d: WebDriver) -> bool:
+        nonlocal seguidas
+        seguidas = seguidas + 1 if d.execute_script(_EN_REPOSO) else 0
+        return seguidas >= 2
+
+    time.sleep(0.2)
+    WebDriverWait(driver, TIMEOUT, poll_frequency=0.3).until(en_reposo)
+
+
+def _actuar_y_esperar(driver: WebDriver, accion: Callable[[], None]) -> None:
+    """Ejecuta ``accion`` y espera la recarga (completa o parcial) que provoque."""
+    driver.execute_script(_VIGILAR_SALIDA)
     ventanas = set(driver.window_handles)
     accion()
-    if recarga:
-        WebDriverWait(driver, TIMEOUT).until(
-            lambda d: len(d.window_handles) > len(ventanas)
-            or d.execute_script("return !window.edusyncEspera")
-        )
     nuevas = set(driver.window_handles) - ventanas
     if nuevas:
         driver.switch_to.window(nuevas.pop())
-    if recarga or nuevas:
-        esperar_carga_completa(driver)
+    _esperar_reposo(driver)
 
 
 def seleccionar_ultima_evaluacion(driver: WebDriver) -> str:
@@ -296,11 +324,7 @@ def seleccionar_ultima_evaluacion(driver: WebDriver) -> str:
 
     try:
         if lista.first_selected_option.get_attribute("value") != valor:
-            _actuar_y_esperar(
-                driver,
-                driver.find_element(*LISTA_EVALUACIONES),
-                lambda: lista.select_by_index(indice),
-            )
+            _actuar_y_esperar(driver, lambda: lista.select_by_index(indice))
         # Se comprueba en la página actual: la recarga pudo reemplazar la lista.
         WebDriverWait(driver, TIMEOUT).until(
             lambda d: d.find_element(*LISTA_EVALUACIONES).get_property("value") == valor
@@ -329,40 +353,246 @@ def _boton_evidencia(driver: WebDriver, documento: str) -> WebElement | None:
     return None
 
 
-def abrir_evidencias(driver: WebDriver, docente: DocenteEvaluado) -> None:
-    """Busca al docente y abre sus evidencias; nunca abre las de otra persona."""
+def _boton_buscar(driver: WebDriver, alternativo: bool) -> WebElement | None:
+    """Botón Buscar por su id o, como alternativa, por ``type="submit"``.
+
+    El alternativo debe decir «buscar» aunque sea el único de la página: mientras carga,
+    el único visible podría ser guardar o eliminar.
+    """
+    por_id = [b for b in driver.find_elements(*BOTON_BUSCAR) if b.is_displayed()]
+    envios = [b for b in driver.find_elements(*BOTONES_ENVIO) if b.is_displayed()]
+    candidatos = [
+        b
+        for b in envios
+        if "buscar"
+        in " ".join(
+            [b.text] + [b.get_attribute(a) or "" for a in ("value", "id", "name", "title")]
+        ).lower()
+    ]
+    orden = candidatos + por_id if alternativo else por_id + candidatos
+    return next((b for b in orden if b.is_enabled()), None)
+
+
+def _buscar_docente(driver: WebDriver, documento: str, alternativo: bool) -> None:
     campo = _esperar_elemento(
         driver, CAMPO_EMPLEADO, "No se encontró el campo Empleado en Humano en línea."
     )
     hacer_clic(driver, campo)
-    escribir(campo, docente.documento)
-    buscar = _esperar_elemento(
-        driver, BOTON_BUSCAR, "No se encontró el botón Buscar en Humano en línea."
-    )
+    escribir(campo, documento)
+    # Salir del campo puede recargar la página. Si eso ocurriera al pulsar Buscar, el clic
+    # se perdería: se provoca antes y se espera.
+    _actuar_y_esperar(driver, lambda: campo.send_keys(Keys.TAB))
     try:
-        _actuar_y_esperar(driver, buscar, lambda: hacer_clic(driver, buscar))
+        buscar = WebDriverWait(
+            driver, TIMEOUT, ignored_exceptions=[StaleElementReferenceException]
+        ).until(lambda d: _boton_buscar(d, alternativo))
     except TimeoutException as error:
-        raise ProcesoError("Humano en línea no respondió al buscar.") from error
+        raise ProcesoError("No se encontró el botón Buscar en Humano en línea.") from error
+    _actuar_y_esperar(driver, lambda: hacer_clic(driver, buscar))
 
-    try:
-        boton = WebDriverWait(
-            driver, TIMEOUT_RESULTADO, ignored_exceptions=[StaleElementReferenceException]
-        ).until(lambda d: _boton_evidencia(d, docente.documento))
-    except TimeoutException as error:
+
+def _diagnostico_busqueda(driver: WebDriver) -> str:
+    """Estado de la página para el registro de errores, sin datos personales."""
+    return str(
+        driver.execute_script(
+            """var c = document.getElementById('ctl12_txtCodEmpleado');
+            return JSON.stringify({
+                campo: c && {largo: c.value.length, onchange: c.getAttribute('onchange')},
+                envios: Array.from(document.querySelectorAll('[type=submit]')).slice(0, 15)
+                    .map(function (b) { return [b.id, b.getAttribute('onclick')]; }),
+                filas: document.querySelectorAll('[id*=dgEvaluacionEmpleado] tr').length,
+                marcos: document.querySelectorAll('iframe').length
+            });"""
+        )
+    )
+
+
+def abrir_evidencias(driver: WebDriver, docente: DocenteEvaluado) -> None:
+    """Busca al docente y abre sus evidencias; nunca abre las de otra persona."""
+    boton = None
+    for alternativo in (False, True):
+        try:
+            _buscar_docente(driver, docente.documento, alternativo)
+            boton = WebDriverWait(
+                driver, TIMEOUT_RESULTADO, ignored_exceptions=[StaleElementReferenceException]
+            ).until(lambda d: _boton_evidencia(d, docente.documento))
+            break
+        except (TimeoutException, StaleElementReferenceException):
+            continue
+    if boton is None:
         raise ProcesoError(
             "La búsqueda mostró resultados, pero ninguno con ese documento."
             if driver.find_elements(*BOTONES_EVIDENCIA)
             else "No aparece en la evaluación seleccionada."
-        ) from error
+        ) from RuntimeError(_diagnostico_busqueda(driver))
     try:
-        _actuar_y_esperar(driver, boton, lambda: hacer_clic(driver, boton))
+        _actuar_y_esperar(driver, lambda: hacer_clic(driver, boton))
     except TimeoutException as error:
         raise ProcesoError("Humano en línea no abrió las evidencias.") from error
 
 
+def _formulario_abierto(driver: WebDriver) -> bool:
+    """True si está el formulario de evidencia.
+
+    No basta con ver el campo Evidencia: la lista tiene otro con el mismo identificador.
+    La casilla solo se busca, sin exigir que se vea, porque puede estar oculta por el diseño.
+    """
+    return bool(driver.find_elements(*CASILLA_CONTINUAR)) and any(
+        b.is_displayed() for b in driver.find_elements(*BOTON_ACEPTAR)
+    )
+
+
+def _diagnostico_controles(driver: WebDriver) -> str:
+    """Controles de la página para el registro de errores, sin los datos escritos."""
+    return str(
+        driver.execute_script(
+            """return JSON.stringify({titulo: document.title,
+                marcos: document.querySelectorAll('iframe').length,
+                controles: Array.from(document.querySelectorAll(
+                    'a[id^=ctl], input[id^=ctl], select[id^=ctl], textarea[id^=ctl], button'))
+                    .slice(0, 60)
+                    .map(function (e) { return e.id + (e.offsetParent ? '' : ' (oculto)'); })});"""
+        )
+    )
+
+
+def abrir_nueva_evidencia(driver: WebDriver) -> None:
+    """Pulsa Nuevo hasta que se abra el formulario de evidencia; no guarda nada."""
+    for _intento in range(3):
+        nuevo = _esperar_elemento(
+            driver, ENLACE_NUEVA_EVIDENCIA, "No se encontró el botón Nuevo en Evidencias."
+        )
+        try:
+            _actuar_y_esperar(driver, lambda: hacer_clic(driver, nuevo))
+            WebDriverWait(
+                driver,
+                TIMEOUT_FORMULARIO,
+                ignored_exceptions=[StaleElementReferenceException],
+            ).until(_formulario_abierto)
+            return
+        except TimeoutException:
+            continue
+    raise ProcesoError(
+        "Se pulsó Nuevo, pero Humano en línea no abrió el formulario de evidencia."
+    ) from RuntimeError(_diagnostico_controles(driver))
+
+
+class RegistroNoConfirmado(ProcesoError):
+    """No se pudo confirmar lo guardado: seguir podría repetir el error en cada docente."""
+
+
+def _abrir_pagina(driver: WebDriver, numero: int) -> bool:
+    """Abre esa página de la tabla; False si no hay un enlace con ese número."""
+    for enlace in driver.find_elements(
+        By.XPATH,
+        f'//table//a[contains(@href, "__doPostBack") and normalize-space()="{numero}"]',
+    ):
+        if enlace.is_displayed():
+            _actuar_y_esperar(driver, lambda: hacer_clic(driver, enlace))
+            return True
+    return False
+
+
+def leer_evidencias_registradas(driver: WebDriver) -> set[str]:
+    """Textos (normalizados) de las tablas de Evidencias, en todas sus páginas."""
+    textos: set[str] = set()
+    _abrir_pagina(driver, 1)  # tras guardar, la lista puede quedar en otra página
+    pagina = 1
+    while True:
+        celdas = driver.execute_script(
+            """return Array.from(document.querySelectorAll('td'))
+                .filter(function (c) { return !c.querySelector('td'); })
+                .map(function (c) { return c.textContent; });"""
+        )
+        textos |= {normalizar(c) for c in celdas}
+        pagina += 1
+        if not _abrir_pagina(driver, pagina):
+            return textos
+
+
+def _llenar(driver: WebDriver, selector: tuple[str, str], texto: str, nombre: str) -> None:
+    """Escribe el texto y comprueba que el portal lo conservó completo."""
+    campo = _esperar_elemento(driver, selector, f"No se encontró el campo {nombre}.")
+    if campo.get_attribute("type") == "date":
+        dia, mes, anio = texto.split("/")
+        texto = f"{anio}-{mes}-{dia}"
+        driver.execute_script("arguments[0].value = arguments[1];", campo, texto)
+    else:
+        escribir(campo, texto)
+    _actuar_y_esperar(driver, lambda: campo.send_keys(Keys.TAB))
+    quedo = driver.find_element(*selector).get_property("value") or ""
+    if normalizar(quedo) != normalizar(texto):
+        raise ProcesoError(
+            f"Humano en línea no aceptó el campo {nombre}: se escribió «{texto}» y quedó «{quedo}»."
+        )
+
+
+def _guardar_evidencia(
+    driver: WebDriver, texto: str, fecha: date, *, continuar: bool
+) -> None:
+    """Guarda una evidencia; con ``continuar`` el portal deja el formulario abierto."""
+    if not _formulario_abierto(driver):
+        abrir_nueva_evidencia(driver)
+    casilla = driver.find_element(*CASILLA_CONTINUAR)
+    if casilla.is_selected() != continuar:
+        _actuar_y_esperar(driver, lambda: hacer_clic(driver, casilla))
+    _llenar(driver, CAMPO_EVIDENCIA, texto, "Evidencia")
+    _llenar(driver, CAMPO_FECHA, fecha.strftime(FORMATO_FECHA), "Fecha de inclusión")
+
+    aceptar = _esperar_elemento(driver, BOTON_ACEPTAR, "No se encontró el botón Aceptar.")
+
+    def pulsar() -> None:
+        hacer_clic(driver, aceptar)
+        aviso = aceptar_alerta_si_existe(driver, espera=0.5)
+        if aviso:
+            print(f"  Aviso del portal: {aviso}")
+
+    _actuar_y_esperar(driver, pulsar)
+
+
 def registrar_evidencias(driver: WebDriver, docente: DocenteEvaluado) -> None:
-    """Abre las evidencias del docente (falta registrarlas)."""
-    abrir_evidencias(driver, docente)
+    """Registra las evidencias que falten, desde la lista de Evidencias del docente.
+
+    Omite las que el portal ya muestra. Las guarda seguidas en el mismo formulario; la
+    última se guarda sin «Continuar insertando» para que el portal vuelva a la lista, donde
+    se confirma el resultado.
+    """
+    if not docente.evidencias:
+        raise ProcesoError("No tiene evidencias en el Excel.")
+    registradas = leer_evidencias_registradas(driver)
+    pendientes = [e for e in docente.evidencias if normalizar(e) not in registradas]
+    print(f"  Evidencias: {len(docente.evidencias)}, por registrar: {len(pendientes)}")
+    if not pendientes:
+        return
+    for numero, texto in enumerate(pendientes, start=1):
+        _guardar_evidencia(
+            driver, texto, FECHA_INCLUSION, continuar=numero < len(pendientes)
+        )
+
+    try:
+        WebDriverWait(
+            driver, TIMEOUT_FORMULARIO, ignored_exceptions=[StaleElementReferenceException]
+        ).until(lambda d: not _formulario_abierto(d))
+    except TimeoutException as error:
+        raise RegistroNoConfirmado(
+            "El formulario siguió abierto después de guardar la última evidencia. "
+            "Revisa las evidencias en Humano en línea antes de ejecutar de nuevo."
+        ) from error
+    if not driver.find_elements(*ENLACE_NUEVA_EVIDENCIA):
+        print("  El portal no volvió a la lista: no se pudo confirmar lo guardado.")
+        return
+    registradas = leer_evidencias_registradas(driver)
+    faltan = [e for e in pendientes if normalizar(e) not in registradas]
+    if len(faltan) == len(pendientes):
+        raise RegistroNoConfirmado(
+            "Se enviaron las evidencias, pero no aparecen en la lista del portal. "
+            "Revísalas en Humano en línea antes de ejecutar de nuevo."
+        )
+    if faltan:
+        raise ProcesoError(
+            f"{len(faltan)} de {len(pendientes)} evidencias enviadas no aparecen en el portal."
+        )
+    print(f"  Evidencias confirmadas en el portal: {len(pendientes)}")
 
 
 def registrar_evaluacion(driver: WebDriver, docente: DocenteEvaluado) -> None:
@@ -400,16 +630,13 @@ class EvaluadorDocente:
         for numero, docente in enumerate(docentes, start=1):
             print(f"Docente {numero} de {len(docentes)}: {docente.documento}")
             try:
-                self._procesar_docente(driver, docente)
+                self._procesar_docente(driver, docente, principal)
             except ProcesoError as error:
                 print(f"  {error}")
+                registrar_error(error)
                 fallos.append(f"{docente.documento} {docente.nombre}".strip() + f": {error}")
-            finally:
-                for ventana in driver.window_handles:
-                    if ventana != principal:
-                        driver.switch_to.window(ventana)
-                        driver.close()
-                driver.switch_to.window(principal)
+                if isinstance(error, RegistroNoConfirmado):
+                    break
         if fallos:
             raise ProcesoError(
                 f"No se completaron {len(fallos)} de {len(docentes)} docentes:\n\n"
@@ -421,10 +648,19 @@ class EvaluadorDocente:
                 )
             )
 
-    def _procesar_docente(self, driver: WebDriver, docente: DocenteEvaluado) -> None:
-        # Se vuelve a entrar por el menú para que cada docente parta de la misma página.
+    def _procesar_docente(
+        self, driver: WebDriver, docente: DocenteEvaluado, principal: str
+    ) -> None:
+        """Evidencias y después evaluación, entrando una sola vez a cada una."""
+        # Siempre por el menú y en la ventana principal, para partir de la misma página.
+        for ventana in driver.window_handles:
+            if ventana != principal:
+                driver.switch_to.window(ventana)
+                driver.close()
+        driver.switch_to.window(principal)
         abrir_evaluacion_docentes(driver)
         seleccionar_ultima_evaluacion(driver)
+        abrir_evidencias(driver, docente)
         registrar_evidencias(driver, docente)
         registrar_evaluacion(driver, docente)
 

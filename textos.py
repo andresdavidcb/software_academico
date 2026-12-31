@@ -133,7 +133,7 @@ class TextosFinalizacion:
 
     ID_EVALUACION = "evaluacion_docente"
     TITULO_EVALUACION = "Evaluación docente"
-    DESC_EVALUACION = "Busca a cada docente en Humano en línea y abre sus evidencias."
+    DESC_EVALUACION = "Registra en Humano en línea las evidencias de cada docente."
     STATUS_EVALUACION = "Conectando con Humano en línea..."
     STATUS_VERIFICACION = (
         "Humano en línea pide una verificación: resuélvela en la ventana de Chrome. "
